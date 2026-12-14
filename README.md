@@ -9,7 +9,7 @@ On a Station with the Kontour catalog, choose **Apps → Discover → Kontour AI
 
 For a Drops sidebar app, enable **Plugin apps** in Station’s Feature Previews. Background checks need their own authorization. See the [catalog verification and setup notes](docs/verification.md).
 
-![Meeting Notes capture with a simulated call](docs/after.jpg)
+[![Meeting Notes and Drops in Apps Discover](docs/discover/showcase-dark.png)](docs/verification.md#explore-a-plugin)
 
 [Build an illustrated listing for your own catalog](docs/listings.md) using the same fields as Meeting Notes and Drops.
 

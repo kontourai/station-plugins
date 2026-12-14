@@ -7,6 +7,8 @@ A catalog can introduce an app before Station fetches its code. Tell a short sto
 | ![A recording becomes a note and a task](../distributions/kontour-default/art/meeting-notes.webp) | ![A countdown, parcel and reminder](../distributions/kontour-default/art/drops.webp) |
 | Start with a conversation. End with a task you chose. | Start with a timed release. End with a reminder and a manual checkout. |
 
+See [the rendered cards and phone walkthroughs](verification.md#explore-a-plugin) in Station.
+
 ## Make a listing
 
 1. Copy an entry in [listings.json](../distributions/kontour-default/listings.json). Use your own package ID, display name, version and installable Git source. The description should say why someone would use it. Ordinary text listings still work.

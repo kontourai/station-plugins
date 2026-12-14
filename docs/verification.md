@@ -7,15 +7,26 @@ Tested on 14 December 2026 with temporary Station homes on macOS. The Station ca
 | Meeting Notes | `meeting-notes-v1.1.0` | [37710da](https://github.com/kontourai/station-plugins/commit/37710daa088688aa1d1576b5d4f8ab22a8e7fa47) |
 | Drops | `v0.2.0` | [53a6893](https://github.com/kontourai/drops/commit/53a68937da240129b0d3efe5a860a192a0988b56) |
 
-![Discover filtered to the two Kontour plugins](discover.jpg)
+## Explore a plugin
 
-Compare the [Station starter source](station-source.jpg) in the same build. Remote packages disclose their contents during preview. Use the source filter or a name search with other filters cleared.
+![Discover with the Kontour AI source selected](discover/showcase-dark.png)
+
+Select **How it works** on either illustration to see an example and check the setup before fetching the package. Open the [light theme](discover/showcase-light.png), [phone layout](discover/walk-after-dark-390.png) or [earlier text listings](discover/previous-dark.png) for comparison.
+
+| Meeting Notes | Drops |
+| --- | --- |
+| ![Capture a call, check the transcript and review follow-ups](discover/walk-after-dark-390-Meeting-Notes.png) | ![Save a product, plan reminders and check out manually](discover/walk-after-light-390-Drops.png) |
 
 ## Installation
 
-1. Start a fresh development Station with the default catalog. Open **Apps → Discover**. Both external packages appeared alongside the original seven starters. Neither was installed. Selecting **Kontour plugins** showed only these two entries. Both cards fit at 390 and 1440 pixels.
-2. Select **Review** and inspect the version, Git revision, unverified source notice and requested permissions. Select **Install**, then **Deny**. Meeting Notes stayed uninstalled.
-3. Review again, approve the requested permissions and reload. Each app kept its **Added** status. The catalog can be disabled under **Manage sources**. Existing installs have a separate removal flow.
+1. Start a fresh development Station with the default catalog. Open **Apps → Discover**. Both external packages appeared alongside the original seven starters. Neither was installed. Selecting **Kontour AI** showed only these two entries.
+2. Open **How it works** with Enter. Read the steps and prerequisites. Press Escape to return focus to the illustration. Browsing and closing the walkthroughs made zero preview or install requests.
+3. Choose **Review installation**. Check the version, Git revision, unverified source notice and requested permissions. In the earlier install test, declining access left Meeting Notes uninstalled.
+4. Approve the requested permissions and reload. Each app kept its **Added** status. **Manage app** opened the Library. Disable the catalog under **Manage sources** to hide its listings. Existing installs have a separate removal flow.
+
+The browser walkthrough used Chromium on Station revision `df37119c71` and the [catalog snapshot](https://github.com/kontourai/station-plugins/tree/e26cfe52c8c673679288379238f5dd9a0a365f84/distributions/kontour-default). Both themes fit at 390 and 1440 CSS pixels. The desktop Review buttons aligned and the phone buttons were 44 pixels tall. Search and clearing an empty result worked at 125% and 90% text size in Compact mode. The phone search input stayed at 16 pixels at 90%. Meeting Notes installed with default settings and Drops with feature previews enabled.
+
+A separate local publisher added a [custom listing](listings.md) with four maximum-length steps. The text wrapped at 390 pixels with 125% text size. A second listing supplied a remote URL in place of the embedded artwork. Station kept that listing readable and reviewable, omitted its walkthrough and made no browser request to that domain.
 
 ## Meeting Notes
 
