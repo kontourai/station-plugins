@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "plugins": [
+    {
+      "id": "meeting-notes",
+      "displayName": "Meeting Notes",
+      "description": "Turn calls into searchable notes and follow-ups you can assign.",
+      "version": "1.1.0",
+      "source": "https://github.com/kontourai/station-plugins.git#meeting-notes-v1.1.0",
+      "showcase": {
+        "alt": "A recording becomes a weekly sync note with a checked follow-up.",
+        "steps": [
+          {
+            "title": "Capture the conversation",
+            "detail": "Paste a transcript or confirm a detected call to record with everyone’s permission."
+          },
+          {
+            "title": "Check what was said",
+            "detail": "Search the transcript, replay a line and correct the speaker labels before saving."
+          },
+          {
+            "title": "Follow through",
+            "detail": "Compile a linked note, then edit a suggested task or export a calendar reminder."
+          }
+        ],
+        "setup": "Saving needs a writable Knowledge root. Enable Meeting assistant and Local speech for recording. Call detection needs the companion and an open Capture tab. Summaries use your model."
+      }
+    },
+    {
+      "id": "drops",
+      "displayName": "Drops",
+      "description": "Track a release, plan reminders and see when it’s your turn to check out.",
+      "version": "0.2.0",
+      "source": "https://github.com/kontourai/drops.git#v0.2.0",
+      "showcase": {
+        "alt": "A countdown, a parcel and a bell illustrate a timed release reminder.",
+        "steps": [
+          {
+            "title": "Save a product",
+            "detail": "Add the product link, select the variant and check the release time in your time zone."
+          },
+          {
+            "title": "Plan reminders",
+            "detail": "Review the schedule for a timed release or set up a recurring restock check."
+          },
+          {
+            "title": "Take your turn",
+            "detail": "Check your place in the waiting room. When it’s your turn, finish checkout yourself."
+          }
+        ],
+        "setup": "Enable Plugin apps for a sidebar app. Scheduled checks need a model with tool support and separate permission to run unattended."
+      }
+    }
+  ],
+  "tools": []
+}

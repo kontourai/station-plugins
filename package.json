@@ -13,7 +13,8 @@
     "build": "npm run build --prefix plugins/meeting-notes",
     "test": "npm test --prefix plugins/meeting-notes",
     "test:companion": "python3 -B -m unittest discover -s plugins/meeting-notes/companion && node plugins/meeting-notes/companion/verify.mjs",
-    "check": "npm run check:boundaries && npm run typecheck && npm test && npm run build"
+    "check": "node scripts/catalog.mjs --check && npm run check:boundaries && npm run typecheck && npm test && npm run build",
+    "catalog": "node scripts/catalog.mjs"
   },
   "devDependencies": {
     "@kontourai/station-sdk": "0.8.0",

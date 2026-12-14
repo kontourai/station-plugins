@@ -1,6 +1,6 @@
 # Station plugins
 
-On a Station with the Kontour catalog, choose **Apps → Discover → Kontour plugins**. Installation requires a preview and approval. A listing gives a plugin no permissions.
+On a Station with the Kontour catalog, choose **Apps → Discover → Kontour AI**. Installation requires a preview and approval. A listing gives a plugin no permissions.
 
 | App | Workflow | Source |
 | --- | --- | --- |
@@ -10,6 +10,8 @@ On a Station with the Kontour catalog, choose **Apps → Discover → Kontour pl
 For a Drops sidebar app, enable **Plugin apps** in Station’s Feature Previews. Background checks need their own authorization. See the [catalog verification and setup notes](docs/verification.md).
 
 ![Meeting Notes capture with a simulated call](docs/after.jpg)
+
+[Build an illustrated listing for your own catalog](docs/listings.md) using the same fields as Meeting Notes and Drops.
 
 ## Customize a plugin
 
