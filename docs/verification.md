@@ -1,23 +1,46 @@
 # Catalog verification
 
-Tested on 14 December 2026 with temporary Station homes on macOS. The Station catalog source is under review. To try a plugin on a host without the source, use the Git URL in the [catalog](../distributions/kontour-default/manifest.json) in the install preview. Verify the revision and permissions yourself. A listing supplies no signature or automatic trust.
+Tested on 14 and 15 December 2026 with isolated Station homes on macOS. Each Station release carries its own catalog snapshot. To try a plugin on a host without the source, use the Git URL in the [catalog](../distributions/kontour-default/manifest.json) in the install preview. Verify the revision and permissions yourself. A listing supplies no signature or automatic trust.
 
 | Package | Git tag | Resolved commit |
 | --- | --- | --- |
 | Meeting Notes | `meeting-notes-v1.1.0` | [37710da](https://github.com/kontourai/station-plugins/commit/37710daa088688aa1d1576b5d4f8ab22a8e7fa47) |
+| Product Workshop | `product-workshop-v1.0.0` | [a950464](https://github.com/kontourai/station-plugins/commit/a9504640e8d9ea8c331283c70319d9d998a77442) |
+| Engineering Toolkit | `matt-pocock-engineering-v1.1.0` | [e83bf15](https://github.com/kontourai/station-plugins/commit/e83bf156fa71ff5e36ba5f51758f59a3a901d458) |
+| Knowledge Library | `knowledge-library-v1.1.0` | [f38c9fe](https://github.com/kontourai/station-plugins/commit/f38c9fe3cd9f68cace7ad9eedbb2d0f6e07cf6a0) |
 | Drops | `v0.2.0` | [53a6893](https://github.com/kontourai/drops/commit/53a68937da240129b0d3efe5a860a192a0988b56) |
 
 ## Explore a plugin
 
-![Discover with the Kontour AI source selected](discover/showcase-dark.png)
+![Discover showing five optional apps](discover/collection-after-dark-1440.png)
 
-Select **How it works** on either illustration to see an example and check the setup before fetching the package. Open the [light theme](discover/showcase-light.png), [phone layout](discover/walk-after-dark-390.png) or [earlier text listings](discover/previous-dark.png) for comparison.
+Use **Show examples** to include six developer templates. On a phone the option is under **More filters**. Compare the [light theme](discover/collection-after-light-1440.png), [phone view](discover/collection-after-dark-390.png) and [previous catalog](discover/collection-before-dark-1440.png).
+
+| Product Workshop | Engineering Toolkit | Knowledge Library |
+| --- | --- | --- |
+| ![Choose a focus and try an interaction](discover/collection-after-about-Product.png) | ![Work from decisions to a ticket plan](discover/collection-after-about-Engineering.png) | ![Follow a record to its sources on a phone](discover/collection-after-mobile-about.png) |
+
+Select **How it works** on an illustration to see an example and check the setup before fetching the package. Open the [light theme](discover/showcase-light.png), [phone layout](discover/walk-after-dark-390.png) or [earlier text listings](discover/previous-dark.png) for comparison.
 
 | Meeting Notes | Drops |
 | --- | --- |
 | ![Capture a call, check the transcript and review follow-ups](discover/walk-after-dark-390-Meeting-Notes.png) | ![Save a product, plan reminders and check out manually](discover/walk-after-light-390-Drops.png) |
 
-## Installation
+## Guided chats and Knowledge Library
+
+The [expanded catalog](https://github.com/kontourai/station-plugins/tree/d54812faad2c6f4894dd3f3db31ab726d40463e9/distributions/kontour-default) uses the same listing contract for chat workflows and Project layouts. The Station CLI built both declarative packages. The package checks verified the hashes of 17 Skills and the five Engineering Toolkit definitions plus Product Workshop. The independent build used published Station packages at 0.8.0. Plugin tests passed for Meeting Notes (51) and Knowledge Library (11).
+
+On the Station candidate based on `a7469d0114`, Chromium opened each new walkthrough with Enter and restored focus with Escape. Browsing sent no installation or preview requests. For each public Git tag we closed the unverified preview, confirmed the listing stayed uninstalled, then reviewed it again and installed. The two guided packages requested no plugin permissions. Knowledge Library requested `navigation.dock`. Each listing retained **Added** across reloads.
+
+Removing Engineering Toolkit left Product Workshop available. Installing the local 1.0.0 engineering fixture and previewing 1.1.0 kept the local version intact. The official listing is separate and can still offer **Review**. This test did not replace the existing package. Disabling and enabling the source changed the listing count from eleven to six and back. The installed Knowledge Library Project layout still opened.
+
+In Chromium, **New chat → More start options → Use a visual skill** offered all six starts after installation. Each could be selected. Product Workshop accepted **Prototype an interaction**. The short chat dock fit all card text at 390 and 1440 pixels. These checks stop at the draft. Model quality, actual issue publication, implementation and physical devices remain unverified for these tags.
+
+In a temporary Project, four test records in a real personal store included a decision linked to an interview. A search with no results could be cleared from the keyboard. Filtering for the interview and following **Referenced by** selected the decision and cleared the narrow filter. The source link returned to the interview. **Back to records** focused the selected row. The decision could be reopened after a reload.
+
+![Knowledge Library showing a decision and its provenance](discover/collection-after-library.png)
+
+## Original two-package installation check
 
 1. Start a fresh development Station with the default catalog. Open **Apps → Discover**. Both external packages appeared alongside the original seven starters. Neither was installed. Selecting **Kontour AI** showed only these two entries.
 2. Open **How it works** with Enter. Read the steps and prerequisites. Press Escape to return focus to the illustration. Browsing and closing the walkthroughs made zero preview or install requests.
