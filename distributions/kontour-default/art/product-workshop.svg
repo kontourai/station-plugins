@@ -1,0 +1,28 @@
+<svg width="960" height="400" viewBox="0 0 960 400" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="bg" x1=".05" y1="1" x2=".9" y2="0"><stop stop-color="#ff897f"/><stop offset=".54" stop-color="#ffb482"/><stop offset="1" stop-color="#fff2b3"/></linearGradient>
+<linearGradient id="gloss" x1=".3" y1=".1" x2=".95" y2=".9"><stop stop-color="white" stop-opacity=".56"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
+<linearGradient id="ink" x2=".8" y2="1"><stop stop-color="#b73e55"/><stop offset="1" stop-color="#642450"/></linearGradient>
+<linearGradient id="paper" x1=".55" x2=".9" y1=".2" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#fff1ec"/></linearGradient>
+<filter id="float" x="-50%" y="-50%" width="200%" height="220%"><feDropShadow dx="0" dy="17" stdDeviation="14" flood-color="#642450" flood-opacity=".24"/><feDropShadow dx="0" dy="3" stdDeviation="2" flood-color="#642450" flood-opacity=".12"/></filter>
+<pattern id="dot" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.5" fill="white" opacity=".52"/></pattern>
+<path id="star" d="M0-25Q3-3 23 0Q3 3 0 25Q-3 3-23 0Q-3-3 0-25" fill="white"/>
+</defs>
+<rect width="960" height="400" fill="url(#bg)"/>
+<rect width="960" height="400" fill="url(#dot)"/>
+<g fill="none" stroke="#fff" stroke-width="1.6" opacity=".48">
+<path d="M-50 300 C230 120 240 560 580 255 S880 160 1060 5"/><path d="M-50 316 C230 142 240 568 580 282 S880 163 1060 24"/><path d="M-50 332 C230 164 240 576 580 309 S880 166 1060 43"/><path d="M-50 348 C230 186 240 584 580 336 S880 169 1060 62"/><path d="M-50 364 C230 208 240 592 580 363 S880 172 1060 81"/><path d="M-50 380 C230 230 240 600 580 390 S880 175 1060 100"/><path d="M-50 396 C230 252 240 608 580 417 S880 178 1060 119"/><path d="M-50 412 C230 274 240 616 580 444 S880 181 1060 138"/><path d="M-50 428 C230 296 240 624 580 471 S880 184 1060 157"/>
+</g>
+<g font-family="Arial, sans-serif"><circle cx="780" cy="35" r="210" fill="url(#gloss)"/><circle cx="115" cy="420" r="225" fill="url(#gloss)"/><use href="#star" x="106" y="130"/><use href="#star" x="842" y="200"/><use href="#star" transform="translate(808 165) scale(.52)"/>
+<g transform="translate(167 66) rotate(-8 162 125)" filter="url(#float)">
+<rect width="328" height="254" rx="30" fill="url(#paper)"/><path d="M30 57H297" stroke="#f3d6d0" stroke-width="4"/>
+<g fill="#ff8374"><circle cx="36" cy="31" r="7"/><circle cx="59" cy="31" r="7" opacity=".65"/><circle cx="82" cy="31" r="7" opacity=".35"/></g>
+<rect x="26" y="78" width="114" height="110" rx="18" fill="#ffd088"/>
+<path d="M26 166l45-46 31 35 16-13 22 20v10q0 16-16 16H43q-17 0-17-16" fill="#ef7372"/><circle cx="106" cy="105" r="14" fill="#fff9ee"/>
+<path d="M169 94h118M169 120h80M169 147h109" stroke="#cba3a1" stroke-width="10" stroke-linecap="round"/><rect x="26" y="203" width="274" height="29" rx="14" fill="#ff8779"/>
+</g>
+<g transform="translate(476 67) rotate(9 126 100)" filter="url(#float)">
+<path d="M0 31Q0 0 31 0H237Q268 0 268 31V160Q268 189 237 189H94L47 227V189H31Q0 189 0 158Z" fill="url(#ink)"/>
+<text x="29" y="54" fill="white" font-size="32" font-weight="bold">Try this</text>
+<path d="M32 91H226M32 120H172M32 149H207" stroke="#ffb6a6" stroke-width="10" stroke-linecap="round"/></g>
+<g transform="translate(386 203) rotate(-14)" filter="url(#float)"><path d="M0 0L100 90 55 94 73 141 39 151 22 103 -12 130Z" fill="#65234c" stroke="white" stroke-linejoin="round" stroke-width="8"/></g></g></svg>

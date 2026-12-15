@@ -7,6 +7,11 @@ A catalog can introduce an app before Station fetches its code. Tell a short sto
 | ![A recording becomes a note and a task](../distributions/kontour-default/art/meeting-notes.webp) | ![A countdown, parcel and reminder](../distributions/kontour-default/art/drops.webp) |
 | Start with a conversation. End with a task you chose. | Start with a timed release. End with a reminder and a manual checkout. |
 
+| [Product Workshop](../plugins/product-workshop/) | [Engineering Toolkit](../plugins/matt-pocock-engineering/) | [Knowledge Library](../plugins/knowledge-library/) |
+| --- | --- | --- |
+| ![Sketch and feedback](../distributions/kontour-default/art/product-workshop.webp) | ![Specification and tickets](../distributions/kontour-default/art/matt-pocock-engineering.webp) | ![Records and links](../distributions/kontour-default/art/knowledge-library.webp) |
+| Try a new interaction. | Break a spec into tickets. | Trace a decision to the source. |
+
 See [the rendered cards and phone walkthroughs](verification.md#explore-a-plugin) in Station.
 
 ## Make a listing

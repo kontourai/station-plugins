@@ -7,11 +7,14 @@
 3. Install the proposed version from the catalog on a clean Station. Decline access, then review and install. Complete the task, read back the result after a reload and check what happens without prerequisites. Record package commits, test environment, observed failures and limits.
 4. For a replacement, compare permissions, installed source identity, saved references and user data. Test offline recovery, upgrade, removal and rollback. Keep the old path available until people can recover their work. Retire an unused listing separately from deleting source or user data.
 
-## First selection
+## Selected workflows
 
 | Candidate | Decision | Evidence |
 | --- | --- | --- |
 | [Meeting Notes](../plugins/meeting-notes/) | Offer on demand | A person can confirm a detected meeting, save separate call and microphone transcripts into Knowledge, review a linked note and decide which tasks to create. The team template is editable in settings. |
+| [Product Workshop](../plugins/product-workshop/) | Offer on demand | Optional focus choices turn a broad product question into a specific task, such as checking an interaction. |
+| [Engineering Toolkit](../plugins/matt-pocock-engineering/) | Offer on demand | Five guided starts use attributed Skills. The agent needs project and tracker access for consequential actions. Omit the unreferenced setup wizard. |
+| [Knowledge Library](../plugins/knowledge-library/) | Offer on demand | Filter real records in a Project and follow links in both directions, including incoming links from later decisions. |
 | [Drops](https://github.com/kontourai/drops) | Link the upstream release | A person preparing for a timed sale can plan reminders and recognize a waiting room. The maintainer already ships a tool server, pane and tests. Keep one release history. |
 
 See [installation and workflow checks](verification.md) for the tested versions and limits.
@@ -27,7 +30,7 @@ This source review covers the seven [bundled listings](https://github.com/kontou
 | Coding Starter | Skip as a product | Its files, terminal output and diff are sample data. A real code review app needs the active repository and an authorized review action. |
 | Knowledge Docs Starter | Skip as a product | Its rows are samples. It opens chat without sending document selection and performs no ingestion, indexing or retrieval. |
 | Smart Routing | Keep as a provider example | Its server code recommends a tier. It neither changes the model nor starts an Agent. A trusted server grant is hard to justify for that as an end-user app. |
-| Matt Pocock engineering collection | Trial next | The [recorded local trial](https://github.com/kontourai/station/tree/80b247fa40ed562b30e8881f433b288647423b10/examples/matt-pocock-engineering) reached reviewed tickets. Verify an external package, attribution, tracker setup, approval before writes and behavior with missing tools. |
+| Matt Pocock engineering collection | Retain the ID for Engineering Toolkit | The [recorded local trial](https://github.com/kontourai/station/tree/80b247fa40ed562b30e8881f433b288647423b10/examples/matt-pocock-engineering) reached reviewed tickets. Keep the original as a development fixture. Installing the external version requires a new review. |
 | Text-only Meeting Notes | Keep the existing test fixture during migration | The new plugin retains its ID. Test an existing install with saved layouts, agent grants, records and a changed source before promising an upgrade. |
 | Meeting Transcription | Leave out | It sends speech to chat through the first supported provider, which can be a placeholder. Preserve provider selection and send-to-chat coverage before retiring the example. |
 | Board | Evaluate separately | Test saved board data and placements, grants, offline access, restore and rollback before replacing a compiled pane. |

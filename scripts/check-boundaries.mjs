@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, realpathSync, readdirSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import ts from 'typescript';
+import { checkExperiences } from './check-experiences.mjs';
 
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
 const plugins = json('distributions/kontour-default/manifest.json').plugins;
@@ -23,12 +24,15 @@ for (const name of readdirSync('plugins')) {
   const dir = realpathSync('plugins/' + name);
   const manifest = json(dir + '/plugin.json');
   assert.equal(manifest.name, name);
-  assert.equal(manifest.version, json(dir + '/package.json').version);
   const listing = plugins.find(row => row.id === name);
-  if (listing) {
-    assert.equal(listing.version, manifest.version);
-    assert.equal(listing.source, 'https://github.com/kontourai/station-plugins.git#' + name + '-v' + manifest.version);
+  assert(listing, 'Missing catalog entry: ' + name);
+  assert.equal(listing.version, manifest.version);
+  assert.equal(listing.source, 'https://github.com/kontourai/station-plugins.git#' + name + '-v' + manifest.version);
+  if (manifest.$schema === 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json') {
+    checkExperiences(dir, manifest);
+    continue;
   }
+  assert.equal(manifest.version, json(dir + '/package.json').version);
   const root = dir + '/src';
   assert(realpathSync(resolve(dir, manifest.entrypoint)).startsWith(root + sep));
   const files = readdirSync(root, {recursive:true, withFileTypes:true});

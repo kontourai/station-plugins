@@ -27,6 +27,81 @@
       }
     },
     {
+      "id": "product-workshop",
+      "displayName": "Product Workshop",
+      "description": "Try a product idea, compare options and refine a prototype in chat.",
+      "version": "1.0.0",
+      "source": "https://github.com/kontourai/station-plugins.git#product-workshop-v1.0.0",
+      "showcase": {
+        "alt": "A sketch of a page with a pointer and a feedback bubble.",
+        "steps": [
+          {
+            "title": "Start with a decision",
+            "detail": "In New chat, choose the Product workshop visual skill. Describe what someone should be able to do."
+          },
+          {
+            "title": "Try an interaction",
+            "detail": "Choose “Prototype an interaction” to explore a draft. Ask what happens when something goes wrong."
+          },
+          {
+            "title": "Refine the result",
+            "detail": "Point to what needs changing. Ask for a revised brief or test the next version against a requirement."
+          }
+        ],
+        "setup": "Choose an agent in New chat. Interactive prototypes need an agent with HTML publishing tools. Without those tools, ask for a text walkthrough."
+      }
+    },
+    {
+      "id": "matt-pocock-engineering",
+      "displayName": "Engineering Toolkit",
+      "description": "Turn a design decision into a spec and a set of reviewable tickets.",
+      "version": "1.1.0",
+      "source": "https://github.com/kontourai/station-plugins.git#matt-pocock-engineering-v1.1.0",
+      "showcase": {
+        "alt": "A code branch joins a specification with checked tasks.",
+        "steps": [
+          {
+            "title": "Clarify the problem",
+            "detail": "Choose “Clarify an idea” in New chat. Work through the open decisions before committing to a solution."
+          },
+          {
+            "title": "Write the specification",
+            "detail": "Choose “Write a specification” to capture the scope, constraints and tests. Review it before publishing."
+          },
+          {
+            "title": "Plan the work",
+            "detail": "Break the spec into tickets. Review the destination and proposed issues before approving writes. Implementation is a separate choice."
+          }
+        ],
+        "setup": "Curated from Matt Pocock’s MIT-licensed Skills. Choose an agent with the project tools you need. Publishing requires tracker access. Implementation can edit files and commit changes."
+      }
+    },
+    {
+      "id": "knowledge-library",
+      "displayName": "Knowledge Library",
+      "description": "Explore linked records and trace a decision back to its sources.",
+      "version": "1.1.0",
+      "source": "https://github.com/kontourai/station-plugins.git#knowledge-library-v1.1.0",
+      "showcase": {
+        "alt": "An open book and magnifier surrounded by connected records.",
+        "steps": [
+          {
+            "title": "Choose a collection",
+            "detail": "Add the Knowledge Library layout to a project. Select a personal or project knowledge root."
+          },
+          {
+            "title": "Find a record",
+            "detail": "Filter by title, category or type. Open a record to inspect its contents, source and expiry."
+          },
+          {
+            "title": "Follow the links",
+            "detail": "Explore records that reference this one as well as its sources. Open a connection to see the original details."
+          }
+        ],
+        "setup": "You need a registered knowledge root with graph and record support. Browsing is read-only and does not require an embedding model."
+      }
+    },
+    {
       "id": "drops",
       "displayName": "Drops",
       "description": "Track a release, plan reminders and see when it’s your turn to check out.",

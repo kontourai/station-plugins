@@ -9,9 +9,9 @@
   "scripts": {
     "dependencies:ci": "pnpm install --frozen-lockfile",
     "check:boundaries": "node scripts/check-boundaries.mjs",
-    "typecheck": "tsc --noEmit -p plugins/meeting-notes",
-    "build": "npm run build --prefix plugins/meeting-notes",
-    "test": "npm test --prefix plugins/meeting-notes",
+    "typecheck": "tsc --noEmit -p plugins/meeting-notes && tsc --noEmit -p plugins/knowledge-library",
+    "build": "npm run build --prefix plugins/meeting-notes && npm run build --prefix plugins/knowledge-library",
+    "test": "npm test --prefix plugins/meeting-notes && npm test --prefix plugins/knowledge-library",
     "test:companion": "python3 -B -m unittest discover -s plugins/meeting-notes/companion && node plugins/meeting-notes/companion/verify.mjs",
     "check": "node scripts/catalog.mjs --check && npm run check:boundaries && npm run typecheck && npm test && npm run build",
     "catalog": "node scripts/catalog.mjs"
