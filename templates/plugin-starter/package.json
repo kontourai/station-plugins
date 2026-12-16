@@ -1,0 +1,12 @@
+{
+  "name": "plugin-starter",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "tsx build.ts" },
+  "peerDependencies": {
+    "@kontourai/station-sdk": ">=0.8.0",
+    "@kontourai/station-shared": ">=0.8.0",
+    "react": "^19.0.0"
+  }
+}

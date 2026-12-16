@@ -14,23 +14,30 @@ for (const { source, version } of plugins) {
 
 const allowed = new Set([
   '@kontourai/station-contracts/knowledge-store',
+  '@kontourai/console-ui',
   '@kontourai/station-sdk',
   '@kontourai/station-sdk/client',
   '@kontourai/ui/react',
   '@tanstack/react-query',
   'react',
 ]);
-for (const name of readdirSync('plugins')) {
-  const dir = realpathSync('plugins/' + name);
+for (const folder of ['plugins', 'templates']) {
+  for (const name of readdirSync(folder)) checkPackage(folder, name);
+}
+
+function checkPackage(folder, name) {
+  const dir = realpathSync(folder + '/' + name);
   const manifest = json(dir + '/plugin.json');
   assert.equal(manifest.name, name);
-  const listing = plugins.find(row => row.id === name);
-  assert(listing, 'Missing catalog entry: ' + name);
-  assert.equal(listing.version, manifest.version);
-  assert.equal(listing.source, 'https://github.com/kontourai/station-plugins.git#' + name + '-v' + manifest.version);
+  if (folder === 'plugins') {
+    const listing = plugins.find(row => row.id === name);
+    assert(listing, 'Missing catalog entry: ' + name);
+    assert.equal(listing.version, manifest.version);
+    assert.equal(listing.source, 'https://github.com/kontourai/station-plugins.git#' + name + '-v' + manifest.version);
+  }
   if (manifest.$schema === 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json') {
     checkExperiences(dir, manifest);
-    continue;
+    return;
   }
   assert.equal(manifest.version, json(dir + '/package.json').version);
   const root = dir + '/src';

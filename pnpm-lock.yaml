@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      '@kontourai/console-ui':
+        specifier: 0.3.0
+        version: 0.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@kontourai/station-contracts':
         specifier: 0.8.0
         version: 0.8.0(@ai-sdk/provider@4.0.40)(@kontourai/bearing@0.2.0(playwright@1.65.1))(playwright@1.65.1)(typescript@6.0.3)(zod@4.6.7)
@@ -426,6 +429,15 @@ packages:
 
   '@kontourai/console-core@0.3.0':
     resolution: {integrity: sha512-KL2L+BUaNwr4Uq6hAj3XCyaIcpz+p8i1pm7/O7GKmVgtrhFsIVWintYVLuICnNqfmkIpmmnpuPw3F9UwecJ6XA==}
+
+  '@kontourai/console-core@0.4.0':
+    resolution: {integrity: sha512-Yv0siUdDjWuQXrHZwO6+nurnMRp8mfrmYDRyNMcxP+ewFHzETDBORFf9YZ5MHaTp4qGIHVbLLmH4I6CSN8IrZQ==}
+
+  '@kontourai/console-ui@0.3.0':
+    resolution: {integrity: sha512-xA5Qy8oD13jDcjaYbp/EjRLgjsv/V3aUJLtabaJC/aYp/qE6LqP+FRPQOV4e9/IwXucZNUq1NbA8DfSzJ7zzxQ==}
+    peerDependencies:
+      react: ^19.0.0
+      react-dom: ^19.0.0
 
   '@kontourai/datum@0.8.0':
     resolution: {integrity: sha512-aP12EVopTRNEuYYPCLeNAXFpTcKUpMO46lQoGRDOQ6M/8p27745bZlpSCKAW6IFetu5aHhNmm2Tn/hWlOIe34Q==}
@@ -1708,6 +1720,15 @@ snapshots:
   '@kontourai/conduit@0.7.1': {}
 
   '@kontourai/console-core@0.3.0': {}
+
+  '@kontourai/console-core@0.4.0': {}
+
+  '@kontourai/console-ui@0.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@kontourai/console-core': 0.4.0
+      '@kontourai/ui': 1.20.1(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
 
   '@kontourai/datum@0.8.0(playwright@1.65.1)':
     dependencies:

@@ -74,3 +74,11 @@ The test followed the [upstream smoke workflow](https://github.com/kontourai/dro
 With the prerequisites in place, Station saved and reopened the personal app and served its pane bundle. The Agent tools recognized a synthetic variant, saved and retrieved the item, persisted a checklist choice, prepared four one-time reminders and one repeating restock watch, recognized position 12 in a waiting room and transitioned to the shopper’s turn.
 
 The test operator separately granted the exact runtime stock-check tool to each of two temporary jobs. Running the restock watch recorded availability. A timed reminder then ran on its own, saved its result and disabled itself. The test revoked both grants, removed the temporary jobs and products and shut down the isolated Station. No live retailer, real purchase, production model or notification delivery was involved.
+
+## Project Board and the starter
+
+On 16 December 2026 a temporary Station home on macOS at `3059b79650` loaded five seeded Builder tasks from a real Project directory. With npm offline, both the locally packaged Board and the source starter required an installation decision. Submitting the source alone returned HTTP 400. After approval each rendered in its own Project layout.
+
+In Chromium at 1440, 390 and 320 pixels in both themes, the verification task appeared in Verify. Tapping **In flight** showed two tasks and **Needs attention** isolated one blocker. The last card scrolled into view. An unmatched search could be cleared. Opening a card navigated to the Project with its task parameter. Reloading restored the Board and the original Board route still worked. See [screenshots and package instructions](../plugins/project-board/).
+
+This exercised responsive web layouts with emulated touch. Physical phones, automatic grants, migration of existing placements and native device behavior are outside this check.
