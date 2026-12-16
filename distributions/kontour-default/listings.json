@@ -125,6 +125,31 @@
         ],
         "setup": "Enable Plugin apps for a sidebar app. Scheduled checks need a model with tool support and separate permission to run unattended."
       }
+    },
+    {
+      "id": "project-board",
+      "displayName": "Project Board",
+      "description": "See what’s moving, find blocked Builder tasks and return to your project.",
+      "version": "1.0.0",
+      "source": "https://github.com/kontourai/station-plugins.git#project-board-v1.0.0",
+      "showcase": {
+        "alt": "A blue task card moves across a three-column board toward a green check mark.",
+        "steps": [
+          {
+            "title": "See the whole project",
+            "detail": "Add Project Board as a project layout. Five stage counts show where your Builder tasks stand."
+          },
+          {
+            "title": "Find a blocker",
+            "detail": "Choose Needs attention to see blocked checks and requests for input. Search for a task or filter by stage."
+          },
+          {
+            "title": "Open the work",
+            "detail": "Select a card to return to its project. Clear filters to see the whole board again."
+          }
+        ],
+        "setup": "Add the layout to a project with Builder activity. This read-only view leaves existing Boards and saved layouts in place."
+      }
     }
   ],
   "tools": []
