@@ -14,7 +14,9 @@ Tested on 14 and 15 December 2026 with isolated Station homes on macOS. Each Sta
 
 ![Discover showing five optional apps](discover/collection-after-dark-1440.png)
 
-Use **Show examples** to include six developer templates. On a phone the option is under **More filters**. Compare the [light theme](discover/collection-after-light-1440.png), [phone view](discover/collection-after-dark-390.png) and [previous catalog](discover/collection-before-dark-1440.png).
+The updated Discover menu in Station build `ba6622f0df` lists app sources beside the results. Select **Kontour AI** for the five workflows, **Station** for the six developer templates, or **All sources** with **Show examples** checked for all eleven.
+
+On a phone, open **More filters**. The button at the bottom shows how many apps match. Tap it to return to the list, then open **How it works** on a card to see the steps before reviewing installation. The [dark](discover/source-menu-dark.png) and [light](discover/source-menu-light.png) views show the source menu in a 390-pixel browser. Compare the [desktop light theme](discover/collection-after-light-1440.png), [phone layout](discover/collection-after-dark-390.png) and [previous catalog](discover/collection-before-dark-1440.png).
 
 | Product Workshop | Engineering Toolkit | Knowledge Library |
 | --- | --- | --- |
