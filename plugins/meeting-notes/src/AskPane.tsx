@@ -22,6 +22,7 @@ import {
 } from '@kontourai/station-sdk';
 import type { KnowledgeSearchResult } from '@kontourai/station-sdk/client';
 import { type FormEvent, useState } from 'react';
+import { CreateStore } from './RootPicker';
 import { isRelevantRoot } from './roots';
 import { Empty, ErrorState, Skeleton } from './state';
 
@@ -164,6 +165,15 @@ export function AskPane(_props: LayoutComponentProps) {
       <ErrorState
         title="Could not load knowledge roots"
         description={errorText(rootsQuery.error)}
+        action={
+          <button
+            className="button button--secondary"
+            type="button"
+            onClick={() => void rootsQuery.refetch()}
+          >
+            Retry
+          </button>
+        }
       />
     );
   }
@@ -174,11 +184,9 @@ export function AskPane(_props: LayoutComponentProps) {
 
   if (relevantRoots.length === 0) {
     return (
-      <Empty
-        variant="compact"
-        label="No personal or project knowledge root registered yet"
-        description="Register a personal or project knowledge-store root in Settings before asking questions about your meetings."
-      />
+      <div className="mn-shell">
+        <CreateStore />
+      </div>
     );
   }
 

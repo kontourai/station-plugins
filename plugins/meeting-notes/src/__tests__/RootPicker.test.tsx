@@ -1,16 +1,18 @@
 /**
  * @vitest-environment jsdom
  */
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import { RootPicker } from '../RootPicker';
 
+const create = vi.fn();
 const useKnowledgeRootsQueryMock = vi.fn();
 
 // Only the hooks are doubled; the real SDK root-relevance filter decides
 // which roots RootPicker offers.
 vi.mock('@kontourai/station-sdk', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@kontourai/station-sdk')>()),
+  useCreateKnowledgeRootMutation: () => ({ mutate: create }),
   useNavigation: () => ({ selectedProject: 'proj-a' }),
   useKnowledgeRootsQuery: () => useKnowledgeRootsQueryMock(),
 }));
@@ -55,22 +57,40 @@ describe('RootPicker', () => {
     expect(screen.queryByText(/Project B/)).toBeNull();
   });
 
-  test('renders an honest empty state when no relevant root is registered', () => {
+  test('offers to create storage for a draft when the only folder is read only', () => {
     useKnowledgeRootsQueryMock.mockReturnValue({
-      isLoading: false,
-      isError: false,
-      data: [],
+      data: [
+        {
+          adapterId: 'markdown-folder',
+          scope: { kind: 'personal' },
+          id: 'readonly',
+        },
+        {
+          adapterId: 'conversation-store',
+          scope: { kind: 'personal' },
+          id: 'conversations',
+        },
+      ],
     });
-
-    render(<RootPicker value={null} onChange={() => {}} />);
-
-    expect(
-      screen.getByText(/No personal or project knowledge root registered yet/),
-    ).toBeTruthy();
+    const select = vi.fn();
+    render(<RootPicker writable value={null} onChange={select} />);
+    expect(create).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Create and use personal store' }),
+    );
+    expect(create.mock.calls[0][0]).toEqual({
+      scope: { kind: 'personal' },
+      adapterId: 'kit-default-store',
+    });
+    const root = { id: 'personal', registrationId: 'new' };
+    create.mock.calls[0][1].onSuccess(root);
+    expect(select).toHaveBeenCalledWith('personal', root);
   });
 
   test('renders an error state honestly on query failure', () => {
+    const refetch = vi.fn();
     useKnowledgeRootsQueryMock.mockReturnValue({
+      refetch,
       isLoading: false,
       isError: true,
       error: new Error('network down'),
@@ -80,5 +100,7 @@ describe('RootPicker', () => {
     render(<RootPicker value={null} onChange={() => {}} />);
 
     expect(screen.getByRole('alert').textContent).toContain('network down');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetch).toHaveBeenCalledOnce();
   });
 });

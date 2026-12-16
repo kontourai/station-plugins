@@ -18,6 +18,11 @@ import {
 } from './compile';
 import { MeetingActions } from './MeetingActions';
 import { MeetingAssistant } from './MeetingAssistant';
+import {
+  AssistantSetup,
+  SpeechPreviewSetup,
+  SpeechTools,
+} from './MeetingSetup';
 import { Icon } from './MeetingVisuals';
 import { useMeetingPreferences } from './preferences';
 import { RootPicker } from './RootPicker';
@@ -63,7 +68,7 @@ function CaptureDraft({ apiBase }: { apiBase: string }) {
   const enabled = (id: string) =>
     !previews.isError &&
     previews.data?.some((item) => item.id === id && item.enabled);
-  const { assistant, teamTemplate } = useMeetingPreferences();
+  const { assistant, teamTemplate, settings } = useMeetingPreferences();
   const [template, setTemplate] = useState('');
   const [custom, setCustom] = useState('');
   const instructions = assistant
@@ -212,47 +217,71 @@ function CaptureDraft({ apiBase }: { apiBase: string }) {
 
   return (
     <div className="mn-shell mn-capture" data-testid="mn-capture-pane">
-      {assistant &&
+      {settings.isError || (assistant && previews.isError) ? (
+        <ErrorState
+          variant="compact"
+          title="Could not check recording setup"
+          action={
+            <button
+              className="button button--secondary"
+              type="button"
+              onClick={() =>
+                void (settings.isError ? settings : previews).refetch()
+              }
+            >
+              Retry
+            </button>
+          }
+        />
+      ) : !assistant && settings.data ? (
+        <AssistantSetup />
+      ) : (
+        assistant &&
+        !previews.isLoading &&
         (!supportsSpeech ? (
           <p>Update Station for audio recording and transcription.</p>
         ) : enabled('local-speech') ? (
-          <MeetingAssistant
-            apiBase={apiBase}
-            prepareAutomaticSave={
-              rootId &&
-              registrationId &&
-              !transcript &&
-              !needsInstructions &&
-              !saveMutation.isPending &&
-              !compileMutation.isPending
-                ? () => {
-                    const revision = draftRevision.current;
-                    return (text: string) => {
-                      if (draftRevision.current !== revision) return false;
-                      replaceTranscript(text);
-                      saveMutation.mutate({
-                        rootId,
-                        registrationId,
-                        transcript: text,
-                        revision: draftRevision.current,
-                        compile: true,
-                        template: instructions,
-                      });
-                      return true;
-                    };
-                  }
-                : undefined
-            }
-            onAppend={(text) =>
-              replaceTranscript(transcript ? `${transcript}\n\n${text}` : text)
-            }
-          />
+          <>
+            <SpeechTools apiBase={apiBase} />
+            <MeetingAssistant
+              destination={registrationId}
+              apiBase={apiBase}
+              prepareAutomaticSave={
+                rootId &&
+                registrationId &&
+                !transcript &&
+                !needsInstructions &&
+                !saveMutation.isPending &&
+                !compileMutation.isPending
+                  ? () => {
+                      const revision = draftRevision.current;
+                      return (text: string) => {
+                        if (draftRevision.current !== revision) return false;
+                        replaceTranscript(text);
+                        saveMutation.mutate({
+                          rootId,
+                          registrationId,
+                          transcript: text,
+                          revision: draftRevision.current,
+                          compile: true,
+                          template: instructions,
+                        });
+                        return true;
+                      };
+                    }
+                  : undefined
+              }
+              onAppend={(text) =>
+                replaceTranscript(
+                  transcript ? `${transcript}\n\n${text}` : text,
+                )
+              }
+            />
+          </>
         ) : (
-          <p>
-            Enable Local speech in Settings → Advanced → Feature previews to
-            record or import audio.
-          </p>
-        ))}
+          <SpeechPreviewSetup hasDraft={!!transcript} />
+        ))
+      )}
 
       <div className="mn-workspace">
         <section className="mn-editor">
@@ -293,7 +322,7 @@ function CaptureDraft({ apiBase }: { apiBase: string }) {
             <Icon name="notes" />
             Note settings
           </h2>
-          <RootPicker value={rootId} onChange={handleRootChange} />
+          <RootPicker writable value={rootId} onChange={handleRootChange} />
           {assistant && (
             <>
               <label className="mn-field">
@@ -332,8 +361,8 @@ function CaptureDraft({ apiBase }: { apiBase: string }) {
                 </label>
               )}
               <small>
-                Compile sends text to your configured model and saves a new
-                linked note.
+                Compile sends the transcript to your configured model, which may
+                be remote.
               </small>
             </>
           )}
@@ -383,16 +412,14 @@ function CaptureDraft({ apiBase }: { apiBase: string }) {
             >
               {saveMutation.isPending ? 'Saving…' : 'Save transcript'}
             </button>
-            {(!assistant || rawRecordId) && (
+            {rawRecordId && (
               <button
                 type="button"
                 className="button button--primary"
                 data-testid="mn-compile"
-                disabled={
-                  !rawRecordId || compileMutation.isPending || needsInstructions
-                }
+                disabled={compileMutation.isPending || needsInstructions}
                 onClick={() => {
-                  if (rootId && rawRecordId)
+                  if (rootId)
                     compileMutation.mutate({
                       registrationId,
                       rootId,

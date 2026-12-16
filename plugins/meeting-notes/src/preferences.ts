@@ -6,6 +6,7 @@ export function useMeetingPreferences() {
   const values = settings.isError ? undefined : settings.data?.values;
   const teamTemplate = values?.summaryTemplate;
   return {
+    settings,
     assistant: values?.meetingAssistant === true,
     teamTemplate:
       typeof teamTemplate === 'string'

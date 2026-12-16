@@ -29,6 +29,10 @@ The running Station must expose the SDK speech client for audio and registered K
 
 Install the plugin with its `agents.invoke` grant. In **Apps → Library**, open
 Meeting Notes settings and enable **Meeting assistant (Feature Preview)**.
+You can also choose **Enable Meeting assistant** directly in Capture.
+If you have no save location, choose **Create and use personal store**.
+This creates an empty personal Knowledge store without importing files or
+saving your draft.
 Enable **Local speech** under **Settings → Advanced → Feature previews**
 for recording or import and follow the [speech setup](https://github.com/kontourai/station/blob/main/docs/guides/local-speech.md)
 to install the tools and English model on the selected Station. Both switches
@@ -66,7 +70,12 @@ stops capture and cancels queued uploads. A running server operation may finish.
    one to play that clip at its timestamp, rename the sources, then choose
    **Append all to transcript** and edit the text. Mic and Call identify
    input channels. Multiple people on one channel share a label.
-5. Select a writable Knowledge root and choose a general, sales, engineering
+5. Choose a **Save location**. Personal stores belong to the Station operator.
+   Opening Capture in a Project also offers its connected stores. Anyone with
+   read access to the chosen store can see the full transcript and compiled
+   notes. Switching stores clears automatic saving and leaves existing records
+   where you saved them. Compilation sends text to the configured model,
+   which may be remote. Choose a general, sales, engineering
    or custom summary. **Save and compile** saves the transcript before
    requesting a title, summary and action items. To automate this for one
    recording, start with an empty transcript and a selected registered root,
@@ -90,6 +99,11 @@ stops capture and cancels queued uploads. A running server operation may finish.
    model, which may be remote and charge for usage. No follow-up runs on its own.
 
 ## Optional call detection
+
+Use Station in a Chrome or Edge tab in the same browser profile as Meet.
+The companion cannot attach to the native desktop window. Joining a call
+shows a reminder only after you connect Capture. Opening the Meet home
+page or lobby leaves the recorder idle.
 
 In Chrome, open `chrome://extensions`, enable Developer mode, and load
 [companion](companion/) unpacked. Keep the directory in place. In Station

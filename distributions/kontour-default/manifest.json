@@ -5,8 +5,8 @@
       "id": "meeting-notes",
       "displayName": "Meeting Notes",
       "description": "Turn calls into searchable notes and follow-ups you can assign.",
-      "version": "1.1.0",
-      "source": "https://github.com/kontourai/station-plugins.git#meeting-notes-v1.1.0",
+      "version": "1.1.1",
+      "source": "https://github.com/kontourai/station-plugins.git#meeting-notes-v1.1.1",
       "showcase": {
         "alt": "A recording becomes a weekly sync note with a checked follow-up.",
         "steps": [

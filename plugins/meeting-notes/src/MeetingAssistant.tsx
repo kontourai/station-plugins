@@ -20,13 +20,18 @@ function message(error: unknown) {
 export function MeetingAssistant({
   apiBase,
   onAppend,
+  destination,
   prepareAutomaticSave,
 }: {
+  destination?: string;
   prepareAutomaticSave?: () => (text: string) => boolean;
   apiBase: string;
   onAppend: (text: string) => void;
 }) {
-  const [automatic, setAutomatic] = useState(false);
+  // Switching stores invalidates the opt-in even if the user switches back.
+  const [approvedStore, setApprovedStore] = useState<string>();
+  const automatic = !!approvedStore && approvedStore === destination;
+  if (approvedStore && !automatic) setApprovedStore(undefined);
   const autoSave = useRef<((text: string) => boolean) | undefined>(undefined);
   const [watch, setWatch] = useState(false);
   const [system, setSystem] = useState(false);
@@ -86,7 +91,7 @@ export function MeetingAssistant({
     queue.current = Promise.resolve();
     setPhase('ready');
     setElapsed(0);
-    setAutomatic(false);
+    setApprovedStore(undefined);
     autoSave.current = undefined;
     setPending(0);
     setFailures(new Map());
@@ -210,8 +215,17 @@ export function MeetingAssistant({
           <div className="mn-connection" data-connected={connected}>
             {connected
               ? `Watching browser calls${native ? ' and desktop apps' : ''} while Capture stays open.`
-              : 'Click the Meeting Notes companion extension on this tab to connect.'}
+              : 'In Chrome or Edge, open Capture and click the Meeting Notes companion on that tab. Desktop windows cannot connect to the extension.'}
           </div>
+          {!connected && (
+            <a
+              href="https://github.com/kontourai/station-plugins/tree/main/plugins/meeting-notes#optional-call-detection"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Set up call detection
+            </a>
+          )}
           {window.Notification && available && (
             <label
               className="mn-switch"
@@ -338,14 +352,18 @@ export function MeetingAssistant({
                       type="checkbox"
                       checked={!!prepareAutomaticSave && automatic}
                       disabled={!prepareAutomaticSave}
-                      onChange={(e) => setAutomatic(e.target.checked)}
+                      onChange={(e) =>
+                        setApprovedStore(
+                          e.target.checked ? destination : undefined,
+                        )
+                      }
                     />
                     Save and compile automatically
                   </label>
                   <small>
                     {prepareAutomaticSave
                       ? 'For this recording only. Uses the selected template and model, which may be remote.'
-                      : 'Select a writable root with an empty draft to enable.'}
+                      : 'Choose a save location below and start with an empty transcript.'}
                   </small>
                 </div>
               </div>
