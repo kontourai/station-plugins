@@ -96,6 +96,35 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+test('automatic saving never follows a change of destination', async () => {
+  const prepare = vi.fn();
+  const recorder = (destination: string) => (
+    <MeetingAssistant
+      apiBase="https://station.example"
+      onAppend={appended}
+      destination={destination}
+      prepareAutomaticSave={prepare}
+    />
+  );
+  const { rerender } = render(recorder('personal'));
+  const toggle = screen.getByLabelText(
+    'Save and compile automatically',
+  ) as HTMLInputElement;
+  fireEvent.click(toggle);
+  expect(toggle.checked).toBe(true);
+  rerender(recorder('project'));
+  expect(toggle.checked).toBe(false);
+  rerender(recorder('personal'));
+  expect(toggle.checked).toBe(false);
+  share.mockResolvedValue(stream());
+  mic.mockResolvedValue(stream());
+  await act(async () => {
+    fireEvent.click(screen.getByText('Record meeting'));
+  });
+  expect(mic).toHaveBeenCalledOnce();
+  expect(prepare).not.toHaveBeenCalled();
+});
+
 test('watch requires opt-in, deduplicates dismissed calls and stops after a sustained departure', async () => {
   const remote = stream();
   const local = stream();

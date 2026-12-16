@@ -14,6 +14,9 @@ import { CaptureModal } from '../CaptureModal';
 
 const invokeAgentMock = vi.fn();
 const recognize = vi.fn();
+const enableAssistant = vi.fn();
+const download = vi.fn();
+const status = vi.fn(async () => ({ components: [] as unknown[] }));
 const createTask = vi.fn();
 let enabled = false;
 let previewError = false;
@@ -42,7 +45,8 @@ vi.mock('@kontourai/station-sdk', () => ({
       },
       {
         id: 'root:other',
-        scope: { kind: 'personal' },
+        registrationId: 'project-registration',
+        scope: { kind: 'project', projectSlug: 'demo' },
         adapterId: 'kit-default-store',
         storeRoot: '/tmp/other',
         displayName: 'Other store',
@@ -55,6 +59,7 @@ vi.mock('@kontourai/station-sdk', () => ({
     isError: previewError,
     data: [{ id: 'local-speech', enabled: true }],
   }),
+  usePluginSettingsMutation: () => ({ mutate: enableAssistant }),
   usePluginSettingsQuery: (name: string) => ({
     isError: previewError,
     data: {
@@ -71,6 +76,8 @@ vi.mock('@kontourai/station-sdk/client', () => ({
   createKnowledgeRecord: (...args: unknown[]) =>
     createKnowledgeRecordMock(...args),
   getKnowledgeRecord: vi.fn(),
+  getMediaToolsStatus: () => status(),
+  downloadMediaTools: (...args: unknown[]) => download(...args),
   transcribeAudio: (...args: unknown[]) => recognize(...args),
 }));
 
@@ -90,6 +97,49 @@ describe('CaptureModal', () => {
     vi.resetAllMocks();
     enabled = false;
     previewError = false;
+  });
+
+  test('offers recording setup without starting capture or changing settings on mount', () => {
+    renderCaptureModal();
+    expect(enableAssistant).not.toHaveBeenCalled();
+    expect(status).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Enable Meeting assistant' }),
+    );
+    expect(enableAssistant).toHaveBeenCalledWith({
+      name: 'meeting-notes',
+      settings: { meetingAssistant: true },
+    });
+    expect(recognize).not.toHaveBeenCalled();
+  });
+
+  test('an operator sees the missing download size and explicitly approves only missing tools', async () => {
+    enabled = true;
+    status.mockResolvedValueOnce({
+      components: [
+        { component: 'ffmpeg', bytes: 50, resolution: { status: 'ready' } },
+        {
+          component: 'speech-model',
+          bytes: 108035095,
+          resolution: { status: 'needs-consent' },
+        },
+      ],
+    });
+    renderCaptureModal();
+    const button = await screen.findByRole('button', {
+      name: 'Download 109 MB',
+    });
+    expect(download).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(download).toHaveBeenCalledWith('http://localhost:3141', {
+        components: ['speech-model'],
+        consent: true,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText('Download 109 MB')).toBeNull(),
+    );
   });
 
   test('preview removal or failed refresh cancels pending imports while preserving manual capture', async () => {
@@ -147,7 +197,7 @@ describe('CaptureModal', () => {
       },
     });
     renderCaptureModal();
-    fireEvent.change(screen.getByLabelText('Knowledge root'), {
+    fireEvent.change(screen.getByLabelText('Save location'), {
       target: { value: 'root:personal' },
     });
     fireEvent.change(screen.getByLabelText('Transcript'), {
@@ -183,7 +233,7 @@ describe('CaptureModal', () => {
       }),
     );
     renderCaptureModal();
-    fireEvent.change(screen.getByLabelText('Knowledge root'), {
+    fireEvent.change(screen.getByLabelText('Save location'), {
       target: { value: 'root:personal' },
     });
     fireEvent.change(screen.getByLabelText('Transcript'), {
@@ -196,12 +246,27 @@ describe('CaptureModal', () => {
     expect(
       createKnowledgeRecordMock.mock.calls[0][2].expectedRegistrationId,
     ).toBe('selected-registration');
-    fireEvent.change(screen.getByLabelText('Knowledge root'), {
+    fireEvent.change(screen.getByLabelText('Save location'), {
       target: { value: 'root:other' },
     });
     await act(async () => saved({ id: 'original' }));
     expect(invokeAgentMock).not.toHaveBeenCalled();
     expect(screen.queryByTestId('mn-raw-record')).toBeNull();
+  });
+
+  test('changing from personal to Project storage explains transcript access before any write', () => {
+    renderCaptureModal();
+    const select = screen.getByLabelText('Save location') as HTMLSelectElement;
+    expect(select.value).toBe('');
+    fireEvent.change(select, { target: { value: 'root:personal' } });
+    expect(screen.getByText(/operator’s personal store/)).toBeTruthy();
+    fireEvent.change(select, { target: { value: 'root:other' } });
+    expect(screen.queryByText(/operator’s personal store/)).toBeNull();
+    expect(
+      document.getElementById(select.getAttribute('aria-describedby')!)
+        ?.textContent,
+    ).toMatch(/Project store can read the full transcript/);
+    expect(createKnowledgeRecordMock).not.toHaveBeenCalled();
   });
 
   test('Save transcript is disabled until a root and transcript are present', () => {
@@ -337,7 +402,7 @@ describe('CaptureModal', () => {
           }),
       );
       renderCaptureModal();
-      fireEvent.change(screen.getByLabelText('Knowledge root'), {
+      fireEvent.change(screen.getByLabelText('Save location'), {
         target: { value: 'root:personal' },
       });
       fireEvent.change(screen.getByLabelText('Transcript'), {
@@ -350,7 +415,7 @@ describe('CaptureModal', () => {
 
       fireEvent.change(
         screen.getByLabelText(
-          changed === 'root' ? 'Knowledge root' : 'Transcript',
+          changed === 'root' ? 'Save location' : 'Transcript',
         ),
         {
           target: {
@@ -373,13 +438,9 @@ describe('CaptureModal', () => {
         (screen.getByLabelText('Transcript') as HTMLTextAreaElement).value,
       ).toBe(changed === 'root' ? 'Original transcript' : 'Edited transcript');
       expect(
-        (screen.getByLabelText('Knowledge root') as HTMLSelectElement).value,
+        (screen.getByLabelText('Save location') as HTMLSelectElement).value,
       ).toBe(changed === 'root' ? 'root:other' : 'root:personal');
-      expect(
-        screen
-          .getByRole('button', { name: 'Compile' })
-          .hasAttribute('disabled'),
-      ).toBe(true);
+      expect(screen.queryByRole('button', { name: 'Compile' })).toBeNull();
       expect(screen.queryByTestId('mn-raw-record')).toBeNull();
       expect(screen.queryByText(/Saved raw transcript/)).toBeNull();
     },
@@ -397,7 +458,7 @@ describe('CaptureModal', () => {
         }),
     );
     renderCaptureModal();
-    fireEvent.change(screen.getByLabelText('Knowledge root'), {
+    fireEvent.change(screen.getByLabelText('Save location'), {
       target: { value: 'root:personal' },
     });
     fireEvent.change(screen.getByLabelText('Transcript'), {
@@ -526,7 +587,7 @@ describe('CaptureModal', () => {
         }),
     );
     renderCaptureModal();
-    fireEvent.change(screen.getByLabelText('Knowledge root'), {
+    fireEvent.change(screen.getByLabelText('Save location'), {
       target: { value: 'root:personal' },
     });
     fireEvent.change(screen.getByLabelText('Transcript'), {

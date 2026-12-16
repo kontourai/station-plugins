@@ -1,6 +1,6 @@
 {
   "name": "meeting-notes",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "displayName": "Meeting Notes",
   "description": "Review a transcript, save linked notes and create follow-ups. Optional call prompts and recording require setup and consent.",
   "entrypoint": "src/index.tsx",

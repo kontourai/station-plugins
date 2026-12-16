@@ -864,6 +864,12 @@
   }
 }
 @container capture (max-width: 510px) {
+  .mn-capture :is(.button, .mn-file, .mn-select) {
+    min-height: 44px;
+  }
+  .mn-capture :is(.mn-select, .mn-textarea) {
+    font-size: max(1rem, 16px);
+  }
   .mn-hero {
     position: relative;
   }
@@ -900,4 +906,30 @@
   .mn-switch input::before {
     display: none;
   }
+}
+
+.mn-store,
+.mn-setup {
+  display: grid;
+  justify-items: start;
+  gap: var(--k-space-2);
+  padding: var(--k-space-4);
+  background: var(--mn-wash, var(--k-panel));
+  border-radius: var(--k-radius-md);
+  font-size: var(--k-text-sm);
+}
+.mn-store p,
+.mn-setup p {
+  margin: 0;
+  color: var(--k-text-muted);
+}
+.mn-store .button,
+.mn-setup .button,
+.mn-live-capture a {
+  min-height: 44px;
+}
+.mn-live-capture a {
+  display: inline-flex;
+  align-items: center;
+  color: var(--k-action);
 }

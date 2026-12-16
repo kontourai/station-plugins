@@ -2,7 +2,7 @@
   "name": "Meeting Notes",
   "slug": "meeting-notes",
   "icon": "mic",
-  "description": "Capture a meeting transcript, compile it into a provenance-linked note, and recall it via a wikilink graph and retrieval-grounded Q&A.",
+  "description": "Capture meetings and turn decisions into follow-ups.",
   "tabs": [
     {
       "id": "capture",
