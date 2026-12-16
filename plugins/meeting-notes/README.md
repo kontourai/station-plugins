@@ -6,7 +6,7 @@ Record with consent or import audio, check the transcript against separate Call 
 
 ## Install
 
-Install Meeting Notes from Station’s **Apps → Discover**, or preview and install the plugin folder with the [repository instructions](https://github.com/kontourai/station-plugins#customize-a-plugin). Add its layout to a Project. Choose a writable personal or active Project Knowledge root. A [Knowledge store](https://github.com/kontourai/station/blob/main/docs/guides/knowledge.md) is needed to save. Compilation and questions need the compile Agent and a configured model. Search requires an embedding provider and explicit indexing.
+Install Meeting Notes from Station’s **Apps → Discover**, or preview and install the plugin folder with the [repository instructions](https://github.com/kontourai/station-plugins#customize-a-plugin). Add it to your apps or a Project. In Capture, choose a personal store or a store for the open Project. A [Knowledge store](https://github.com/kontourai/station/blob/main/docs/guides/knowledge.md) is needed to save. Compilation and questions need the compile Agent and a configured model. Search requires an embedding provider and explicit indexing.
 
 ## Customize without changing Station
 
