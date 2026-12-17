@@ -32,7 +32,10 @@ vi.mock('@kontourai/station-sdk', async (importOriginal) => {
     useKnowledgeRootsQuery: () => ({
       isLoading: false,
       isError: false,
-      data: [PERSONAL_ROOT],
+      data: [
+        PERSONAL_ROOT,
+        { ...PERSONAL_ROOT, id: 'second', displayName: 'Second store' },
+      ],
     }),
     useKnowledgeGraphQuery: (...args: unknown[]) => ({
       ...useKnowledgeGraphQueryMock(...args),
@@ -69,7 +72,9 @@ function selectPersonalRoot() {
 }
 
 async function switchToNeo4j() {
-  fireEvent.click(screen.getByTestId('mn-graph-view-neo4j'));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Graph source' }), {
+    target: { value: 'neo4j' },
+  });
   await waitFor(() => expect(neo4jRefetchMock).toHaveBeenCalled());
 }
 
@@ -105,7 +110,7 @@ describe('GraphPane', () => {
 
     renderGraphPane();
 
-    expect(screen.getByText(/Select a knowledge root/)).toBeTruthy();
+    expect(screen.getByText(/Choose a knowledge store/)).toBeTruthy();
     expect(screen.queryByTestId('mn-graph-svg')).toBeNull();
     expect(graphRefetchMock).not.toHaveBeenCalled();
     expect(useKnowledgeGraphQueryMock).toHaveBeenCalled();
@@ -144,7 +149,7 @@ describe('GraphPane', () => {
     );
   });
 
-  test('renders empty-graph guidance without an ad-hoc "No X" string', async () => {
+  test('shows an illustration and next step only for an empty store', async () => {
     useKnowledgeGraphQueryMock.mockReturnValue({
       isLoading: false,
       isError: false,
@@ -155,10 +160,68 @@ describe('GraphPane', () => {
     selectPersonalRoot();
 
     expect(
-      await screen.findByText(/Capture a meeting in the Capture tab/),
+      await screen.findByText(/Save a transcript in Capture/),
     ).toBeTruthy();
-    expect(screen.queryByText(/^No /)).toBeNull();
+    expect(screen.getByText('No records in this store yet')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Graph view' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByTestId('mn-graph-svg')).toBeNull();
+  });
+
+  test('the first record is a full title button without an invented link', async () => {
+    useKnowledgeGraphQueryMock.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      data: {
+        nodes: [
+          {
+            id: 'first',
+            title: 'First meeting',
+            type: 'raw',
+            category: 'meeting-transcript',
+          },
+        ],
+        edges: [],
+      },
+    });
+    renderGraphPane();
+    selectPersonalRoot();
+    expect(
+      (await screen.findByRole('button', { name: 'First meeting' })).tagName,
+    ).toBe('BUTTON');
+    expect(screen.queryByTestId('mn-graph-edge')).toBeNull();
+  });
+
+  test('a larger graph also lets people open a record by title', async () => {
+    useKnowledgeGraphQueryMock.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      data: {
+        nodes: ['one', 'two', 'three'].map((id) => ({
+          id,
+          title: id,
+          type: 'raw',
+          category: 'meeting-transcript',
+        })),
+        edges: [{ source: 'one', target: 'two', kind: 'source' }],
+      },
+    });
+    useKnowledgeRecordQueryMock.mockReturnValue({ isLoading: true });
+    renderGraphPane();
+    selectPersonalRoot();
+    const picker = await screen.findByRole('combobox', {
+      name: 'Open a record',
+    });
+    expect(screen.getByTestId('mn-graph-svg')).toBeTruthy();
+    expect(screen.getByTestId('mn-graph-edge')).toBeTruthy();
+    fireEvent.change(picker, { target: { value: 'two' } });
+    expect(
+      screen.getByTestId('mn-graph-node-two').getAttribute('aria-pressed'),
+    ).toBe('true');
+    fireEvent.keyDown(screen.getByTestId('mn-graph-node-three'), {
+      key: 'Enter',
+    });
+    expect((picker as HTMLSelectElement).value).toBe('three');
   });
 
   test('renders nodes/edges from a fixture graph, then selects a node on click', async () => {
@@ -313,7 +376,7 @@ describe('GraphPane', () => {
     ).toBeTruthy();
   });
 
-  describe('Neo4j view toggle (Wave 3 cleanup)', () => {
+  describe('Optional graph source', () => {
     test('does not fetch the Neo4j graph until the toggle is switched', async () => {
       useKnowledgeGraphQueryMock.mockReturnValue({
         isLoading: false,
@@ -328,8 +391,41 @@ describe('GraphPane', () => {
       expect(useKnowledgeGraphNeo4jQueryMock).not.toHaveBeenCalled();
       expect(neo4jRefetchMock).not.toHaveBeenCalled();
       expect(
-        screen.getByTestId('mn-graph-view-files').getAttribute('aria-pressed'),
-      ).toBe('true');
+        (
+          screen.getByRole('combobox', {
+            name: 'Graph source',
+          }) as HTMLSelectElement
+        ).value,
+      ).toBe('files');
+    });
+
+    test('switching stores returns to the built-in source before reading the next store', async () => {
+      useKnowledgeGraphQueryMock.mockReturnValue({
+        isLoading: false,
+        isError: false,
+        data: { nodes: [], edges: [] },
+      });
+      useKnowledgeGraphNeo4jQueryMock.mockReturnValue({
+        isLoading: false,
+        isError: false,
+        data: { nodes: [], edges: [] },
+      });
+      renderGraphPane();
+      selectPersonalRoot();
+      await switchToNeo4j();
+      expect(await screen.findByText('No records in Neo4j yet')).toBeTruthy();
+      fireEvent.change(screen.getByTestId('mn-root-select'), {
+        target: { value: 'second' },
+      });
+      expect(
+        await screen.findByText('No records in this store yet'),
+      ).toBeTruthy();
+      expect(
+        useKnowledgeGraphNeo4jQueryMock.mock.calls.some(
+          ([id]) => id === 'second',
+        ),
+      ).toBe(false);
+      expect(screen.queryByTestId('mn-graph-neo4j-sync')).toBeNull();
     });
 
     test('renders fixture nodes from the Neo4j view and selects a node on click', async () => {
@@ -414,11 +510,15 @@ describe('GraphPane', () => {
       selectPersonalRoot();
       await switchToNeo4j();
 
+      expect(await screen.findByText('Neo4j isn’t connected')).toBeTruthy();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.queryByTestId('mn-graph-neo4j-sync')).toBeNull();
+      expect(screen.queryByText('No records in this store yet')).toBeNull();
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Use Station graph' }),
+      );
       expect(
-        await screen.findByText(/Neo4j graph view isn't configured/),
-      ).toBeTruthy();
-      expect(
-        screen.getByText(/No Neo4j graph-view connection is registered/),
+        await screen.findByText('No records in this store yet'),
       ).toBeTruthy();
     });
 
@@ -441,12 +541,12 @@ describe('GraphPane', () => {
       await switchToNeo4j();
 
       expect(
-        await screen.findByText(/Could not load the Neo4j graph view/),
+        await screen.findByText(/Could not load the Neo4j graph/),
       ).toBeTruthy();
       expect(screen.getByText(/unexpected server failure/)).toBeTruthy();
     });
 
-    test('Sync now calls the sync mutation with the selected root id', async () => {
+    test('only syncs a connected database on explicit request', async () => {
       useKnowledgeGraphQueryMock.mockReturnValue({
         isLoading: false,
         isError: false,
@@ -469,7 +569,9 @@ describe('GraphPane', () => {
       renderGraphPane();
       selectPersonalRoot();
       await switchToNeo4j();
-      fireEvent.click(screen.getByTestId('mn-graph-neo4j-sync'));
+      expect(mutate).not.toHaveBeenCalled();
+      expect(await screen.findByText('No records in Neo4j yet')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Sync to Neo4j' }));
 
       expect(mutate).toHaveBeenCalledWith('root:personal');
     });
@@ -509,7 +611,7 @@ describe('GraphPane', () => {
 
       expect(
         screen.getByTestId('mn-graph-neo4j-sync-stats').textContent,
-      ).toContain('1 node(s) written');
+      ).toContain('Records updated · 1 of 2');
     });
   });
 });

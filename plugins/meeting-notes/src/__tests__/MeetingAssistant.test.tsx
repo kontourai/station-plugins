@@ -394,3 +394,55 @@ test('foreground calls use only Station and a manual recording suppresses new al
   expect(created).not.toHaveBeenCalled();
   expect(showToast).toHaveBeenCalledOnce();
 });
+
+test('setup opens inline, copies the companion link and closes on connection without capturing', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  mount();
+  fireEvent.click(screen.getByLabelText('Watch for meetings'));
+  const setup = screen.getByRole('button', { name: 'Set up call detection' });
+  expect(setup.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(setup);
+  expect(setup.getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getByText('Load unpacked')).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Copy download link' }));
+  });
+  expect(writeText).toHaveBeenCalledWith(
+    expect.stringMatching(
+      /^https:\/\/github.com\/kontourai\/station-plugins\/archive\/refs\/tags\/meeting-notes-v\d+\.\d+\.\d+\.zip$/,
+    ),
+  );
+  expect(screen.getByText(/Link copied/)).toBeTruthy();
+  presence();
+  expect(screen.queryByText('Load unpacked')).toBeNull();
+  expect(screen.getByText(/Watching browser calls/)).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(46000));
+  expect(
+    screen
+      .getByRole('button', { name: 'Set up call detection' })
+      .getAttribute('aria-expanded'),
+  ).toBe('false');
+  expect(mic).not.toHaveBeenCalled();
+  expect(share).not.toHaveBeenCalled();
+  expect(showToast).not.toHaveBeenCalled();
+});
+
+test('a blocked clipboard leaves a selectable address and watch off clears setup', async () => {
+  mount();
+  fireEvent.click(screen.getByLabelText('Watch for meetings'));
+  fireEvent.click(screen.getByText('Set up call detection'));
+  await act(async () => {
+    fireEvent.click(screen.getByText('Copy download link'));
+  });
+  expect(screen.getByText(/Select and copy/)).toBeTruthy();
+  expect(
+    screen.getByText(/^https:\/\/github.com\/kontourai.*\.zip$/),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByText('Hide setup'));
+  expect(
+    screen.queryByRole('button', { name: 'Copy download link' }),
+  ).toBeNull();
+  fireEvent.click(screen.getByLabelText('Watch for meetings'));
+  expect(screen.queryByText('Set up call detection')).toBeNull();
+});
