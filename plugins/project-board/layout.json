@@ -1,7 +1,0 @@
-{
-  "name": "Project Board",
-  "slug": "project-board",
-  "icon": "▥",
-  "description": "Track Builder tasks by stage.",
-  "tabs": [{ "id": "board", "label": "Board", "component": "kontour-project-board" }]
-}
