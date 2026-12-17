@@ -413,7 +413,7 @@ describe('GraphPane', () => {
       renderGraphPane();
       selectPersonalRoot();
       await switchToNeo4j();
-      expect(await screen.findByText('No records in Neo4j yet')).toBeTruthy();
+      expect(await screen.findByText('No records in the external graph yet')).toBeTruthy();
       fireEvent.change(screen.getByTestId('mn-root-select'), {
         target: { value: 'second' },
       });
@@ -510,7 +510,7 @@ describe('GraphPane', () => {
       selectPersonalRoot();
       await switchToNeo4j();
 
-      expect(await screen.findByText('Neo4j isn’t connected')).toBeTruthy();
+      expect(await screen.findByText('No external database connected')).toBeTruthy();
       expect(screen.queryByRole('alert')).toBeNull();
       expect(screen.queryByTestId('mn-graph-neo4j-sync')).toBeNull();
       expect(screen.queryByText('No records in this store yet')).toBeNull();
@@ -570,8 +570,8 @@ describe('GraphPane', () => {
       selectPersonalRoot();
       await switchToNeo4j();
       expect(mutate).not.toHaveBeenCalled();
-      expect(await screen.findByText('No records in Neo4j yet')).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: 'Sync to Neo4j' }));
+      expect(await screen.findByText('No records in the external graph yet')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Sync to database' }));
 
       expect(mutate).toHaveBeenCalledWith('root:personal');
     });

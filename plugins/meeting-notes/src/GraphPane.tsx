@@ -403,7 +403,7 @@ function GraphSourcePicker({ view, onChange }: GraphSourcePickerProps) {
         }
       >
         <option value="files">Station (built in)</option>
-        <option value="neo4j">Neo4j (optional)</option>
+        <option value="neo4j">Neo4j® database (optional)</option>
       </select>
     </label>
   );
@@ -453,8 +453,8 @@ function Neo4jGraphSection({
     return isNeo4jNotConfiguredError(graphQuery.error) ? (
       <Empty
         variant="prominent"
-        label="Neo4j isn’t connected"
-        description="The built-in Station graph works without setup. To use Neo4j, ask your Station administrator to connect a database."
+        label="No external database connected"
+        description="The built-in Station graph works without setup. Ask your Station administrator to connect a Neo4j database if you need an external copy."
         action={action}
       />
     ) : (
@@ -480,7 +480,7 @@ function Neo4jGraphSection({
           disabled={syncMutation.isPending}
           onClick={() => syncMutation.mutate(rootId)}
         >
-          {syncMutation.isPending ? 'Syncing…' : 'Sync to Neo4j'}
+          {syncMutation.isPending ? 'Syncing…' : 'Sync to database'}
         </button>
         {syncMutation.isSuccess && (
           <span className="mn-hint" data-testid="mn-graph-neo4j-sync-stats">
@@ -500,7 +500,7 @@ function Neo4jGraphSection({
       {graph.nodes.length === 0 ? (
         <Empty
           variant="prominent"
-          label="No records in Neo4j yet"
+          label="No records in the external graph yet"
           description="Sync this store to copy its graph, or switch to Station to see the current records."
         />
       ) : (

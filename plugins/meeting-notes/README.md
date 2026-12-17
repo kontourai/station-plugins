@@ -102,7 +102,7 @@ stops capture and cancels queued uploads. A running server operation may finish.
 
 In **Library**, choose a Knowledge store. **Station (built in)** shows records and links directly from that store. A new store starts with an illustration. Save a transcript in Capture, then compile the note to see the link. Select a record to explore its sources.
 
-**Graph source → Neo4j (optional)** reads a separate copy if your Station administrator has connected a Neo4j database. **Sync to Neo4j** copies IDs, titles, types, categories and links for the store. This can include private titles. Use **Station (built in)** to read the current store without syncing. Selecting another store resets the source to Station.
+**Graph source → Neo4j® database (optional)** reads a separate copy if your Station administrator has connected a Neo4j database. **Sync to database** copies IDs, titles, types, categories and links for the store. This can include private titles. Use **Station (built in)** to read the current store without syncing. Selecting another store resets the source to Station.
 
 ## Optional call detection
 
@@ -167,4 +167,4 @@ the pane loses unsaved audio and drafts. Reconnect after reopening.
 
 Run the [repository checks](https://github.com/kontourai/station-plugins#customize-a-plugin) from the main branch. The browser tests exercise simulated leave controls. The Python tests exercise native messaging filters and framing. Real conference controls, hardware, operating system banners and calendar alerts need separate device checks. Desktop detection on Windows requires independent verification.
 
-The recognizer labels channels. A shared track can include several speakers. Check names and dates against the audio. Saved text and provenance labels do not authenticate attendees. External edits to a record can invalidate a citation. Refresh Library after saving and reindex before searching new records. The optional Neo4j projection requires separate server setup.
+The recognizer labels channels. A shared track can include several speakers. Check names and dates against the audio. Saved text and provenance labels do not authenticate attendees. External edits to a record can invalidate a citation. Refresh Library after saving and reindex before searching new records. The optional external graph requires separate server setup.
