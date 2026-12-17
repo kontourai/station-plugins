@@ -107,7 +107,120 @@
 /* GraphPane — dependency-free SVG wikilink renderer. */
 
 .mn-graph-shell {
-  max-width: 960px;
+  container: graph / inline-size;
+}
+.mn-graph-shell h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+.mn-graph-shell .mn-toolbar {
+  flex-wrap: wrap;
+}
+.mn-graph-shell .mn-field {
+  min-width: 0;
+  flex: 1 1 13rem;
+}
+.mn-graph-shell .mn-field:first-child {
+  flex-grow: 2;
+}
+.mn-graph-shell .mn-select {
+  min-height: 44px;
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.mn-graph-start {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  padding: 2rem 1rem;
+  min-height: 16rem;
+  border-radius: var(--k-radius-md);
+  background:
+    radial-gradient(ellipse at 50% 35%, var(--mn-wash), transparent 75%),
+    var(--mn-surface);
+  border: 1px solid var(--mn-line);
+}
+.mn-graph-start .empty {
+  text-align: center;
+  align-items: center;
+  max-width: 27rem;
+}
+.mn-graph-start .empty__label {
+  font-size: 1rem;
+  font-weight: 650;
+  margin: 0.5rem 0;
+}
+.mn-graph-start .empty__description {
+  font-size: 0.875rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.mn-graph-map {
+  flex: 1 1 55%;
+  min-width: 0;
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+.mn-graph-pair {
+  background: var(--mn-wash);
+  border-radius: var(--k-radius-md);
+  padding: 1rem;
+}
+.mn-graph-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1rem;
+  text-align: start;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  border: 1px solid var(--mn-line);
+  background: var(--mn-surface);
+  color: inherit;
+  border-radius: var(--k-radius-md);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.mn-graph-card .mn-icon {
+  color: var(--mn-brand);
+}
+.mn-graph-card .mn-icon:last-child {
+  margin-left: auto;
+}
+.mn-graph-card:is(:hover, [aria-pressed="true"]) {
+  border-color: var(--mn-brand);
+  box-shadow: 0 0 0 1px var(--mn-brand);
+}
+.mn-graph-connector {
+  border-left: 2px solid var(--mn-brand);
+  padding: 0.5rem;
+  margin: -0.75rem 0 0 1.5rem;
+  font-size: 0.8rem;
+  color: var(--mn-muted);
+}
+.mn-graph-start > svg {
+  width: min(14rem, 90%);
+  color: var(--mn-brand);
+}
+.mn-graph-neo4j-section .mn-hint {
+  margin: 0;
+  flex: 1 1 20rem;
+}
+@container graph (max-width: 600px) {
+  .mn-graph-shell .mn-select {
+    font-size: 1rem;
+  }
+  .mn-graph-body {
+    flex-direction: column;
+  }
+  .mn-graph-shell .mn-graph-body > * {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+  }
 }
 
 .mn-graph-body {
@@ -213,17 +326,6 @@
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-}
-
-.mn-graph-view-toggle {
-  display: flex;
-  gap: 0.35rem;
-}
-
-.mn-graph-view-toggle [aria-pressed="true"] {
-  background: var(--bg-tertiary, #2a2a2a);
-  color: var(--text-primary, #eee);
-  border-color: var(--text-secondary, #999);
 }
 
 .mn-graph-neo4j-section {
@@ -349,19 +451,12 @@
   font-family: inherit;
 }
 
-/* fieldset reset for the view toggle (semantic-element a11y fix): keep the
-   pre-fieldset visual box — the class owns all presentation. */
-.mn-graph-view-toggle {
-  border: 0;
-  padding: 0;
-  margin: 0;
-}
-
 .mn-shell .mn-actions {
   flex-wrap: wrap;
   align-items: center;
 }
 
+.mn-graph-shell,
 .mn-capture {
   --mn-brand: var(--k-action, var(--color-accent));
   --mn-surface: var(--k-panel, var(--bg-secondary));
@@ -369,7 +464,6 @@
   --mn-line: var(--k-line, var(--border-primary));
   --mn-wash: color-mix(in srgb, var(--mn-brand) 8%, var(--mn-surface));
   --mn-channel: var(--mn-brand);
-  container: capture / inline-size;
   box-sizing: border-box;
   margin-inline: auto;
   width: 100%;
@@ -379,6 +473,9 @@
   overflow-wrap: anywhere;
 }
 
+.mn-capture {
+  container: capture / inline-size;
+}
 .mn-capture :is(h2, h3, p, ul) {
   margin: 0;
 }
@@ -932,4 +1029,30 @@
   display: inline-flex;
   align-items: center;
   color: var(--k-action);
+}
+
+.mn-detection-guide {
+  margin-top: 0.75rem;
+  line-height: 1.5;
+}
+.mn-detection-guide ol {
+  display: grid;
+  gap: 1rem;
+  margin: 0.5rem 0;
+  padding-left: 1.35rem;
+}
+.mn-detection-guide li::marker {
+  color: var(--mn-brand);
+  font-weight: 650;
+}
+.mn-detection-guide .button {
+  margin: 0.5rem 0 0.25rem;
+}
+.mn-detection-guide code {
+  user-select: all;
+  color: var(--k-text);
+}
+.mn-detection-guide [role="status"] code {
+  display: block;
+  overflow-wrap: anywhere;
 }

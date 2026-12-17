@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useCallAlerts, useCallDetection } from './detection';
+import { DetectionSetup } from './DetectionSetup';
 import { Icon, InputMeters, Soundmark } from './MeetingVisuals';
 import { ReviewAudio } from './ReviewAudio';
 import {
@@ -212,20 +213,15 @@ export function MeetingAssistant({
       </header>
       {watch && (
         <div className="mn-heading">
-          <div className="mn-connection" data-connected={connected}>
+          <div
+            className="mn-connection"
+            role="status"
+            data-connected={connected}
+          >
             {connected
               ? `Watching browser calls${native ? ' and desktop apps' : ''} while Capture stays open.`
-              : 'In Chrome or Edge, open Capture and click the Meeting Notes companion on that tab. Desktop windows cannot connect to the extension.'}
+              : 'Waiting for the browser companion. Connect it in Chrome or Edge to receive reminders.'}
           </div>
-          {!connected && (
-            <a
-              href="https://github.com/kontourai/station-plugins/tree/main/plugins/meeting-notes#optional-call-detection"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Set up call detection
-            </a>
-          )}
           {window.Notification && available && (
             <label
               className="mn-switch"
@@ -242,6 +238,7 @@ export function MeetingAssistant({
           {alertError && <small role="status">{alertError}</small>}
         </div>
       )}
+      {watch && !connected && <DetectionSetup />}
       {phase === 'ready' && (
         <>
           <div className="mn-hero">

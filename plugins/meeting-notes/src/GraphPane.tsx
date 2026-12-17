@@ -14,19 +14,8 @@
  * their ring. It is not force-directed and does not minimize edge crossings;
  * it favours boring and readable over a graph-viz dependency.
  *
- * **Neo4j view toggle.** The file-based `/graph` route does not read a
- * Neo4j-backed root's graph, so this pane offers two views over the same
- * root: **Files** (the file-adapter-derived `useKnowledgeGraphQuery`) and
- * **Neo4j view** (`useKnowledgeGraphNeo4jQuery`, reading whatever
- * `neo4j-graph-sync.ts`'s idempotent sync last projected). The Neo4j view is
- * opt-in — it never fetches until the user actively
- * switches to it (`config.enabled` gated on `view === 'neo4j'`), and when no
- * Neo4j graph-view connection is registered (or the driver failed to load)
- * the route answers an honest `503`, rendered here as "Neo4j graph view
- * isn't configured" (never a silent empty graph, never a generic error). A
- * "Sync now" button (`useSyncKnowledgeGraphNeo4jMutation`) triggers
- * `POST .../graph/neo4j-sync` and reports the returned stats or the same
- * honest not-configured/unavailable reason on failure.
+ * Station derives the default graph from the store. Only an explicit source
+ * change reads the optional Neo4j projection. Sync is a separate write.
  */
 import type {
   KitRecordType,
@@ -48,6 +37,7 @@ import type {
 } from '@kontourai/station-sdk/client';
 import { useCallback, useMemo, useState } from 'react';
 import { MeetingQuestions } from './MeetingQuestions';
+import { Icon } from './MeetingVisuals';
 import { RootPicker } from './RootPicker';
 import { Empty, ErrorState, Skeleton } from './state';
 
@@ -64,8 +54,8 @@ const RING_ORDER: KitRecordType[] = [
 
 const VIEWBOX_SIZE = 600;
 const CENTER = VIEWBOX_SIZE / 2;
-const RING_BASE_RADIUS = 70;
-const RING_GAP = 60;
+const RING_BASE_RADIUS = 85;
+const RING_GAP = 40;
 const NODE_RADIUS = 10;
 
 /** Matches `neo4j-graph-routes.ts`'s `NOT_CONFIGURED_ERROR` text verbatim —
@@ -128,6 +118,86 @@ interface GraphSvgProps {
   onSelect: (id: string) => void;
 }
 
+// Preserve user titles and the stored ISO timestamp. Only format generated titles for display.
+function recordLabel(node: KnowledgeGraphNode) {
+  const match =
+    /^Meeting transcript — (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)$/.exec(
+      node.title,
+    );
+  if (node.category !== 'meeting-transcript' || !match) return node.title;
+  const date = new Date(match[1]);
+  if (Number.isNaN(date.getTime())) return node.title;
+  return `Meeting transcript · ${date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
+}
+
+function RecordGraph({ nodes, edges, selectedId, onSelect }: GraphSvgProps) {
+  if (nodes.length > 2)
+    return (
+      <div className="mn-graph-map">
+        <label className="mn-field">
+          <span className="mn-field__label">Open a record</span>
+          <select
+            className="mn-select"
+            value={selectedId ?? ''}
+            onChange={(event) => onSelect(event.target.value)}
+          >
+            <option disabled value="">
+              Choose from {nodes.length} records
+            </option>
+            {nodes.map((node) => (
+              <option key={node.id} value={node.id}>
+                {recordLabel(node)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <GraphSvg
+          nodes={nodes}
+          edges={edges}
+          selectedId={selectedId}
+          onSelect={onSelect}
+        />
+      </div>
+    );
+
+  // A transcript and its note fit at full size, including on a phone.
+  const linked =
+    nodes.length === 2 &&
+    edges.some(
+      ({ source, target }) =>
+        (source === nodes[0].id && target === nodes[1].id) ||
+        (source === nodes[1].id && target === nodes[0].id),
+    );
+  return (
+    <div className="mn-graph-map mn-graph-pair">
+      {nodes.map((node, index) => (
+        <div key={node.id}>
+          {index === 1 && linked && (
+            <div className="mn-graph-connector" data-testid="mn-graph-edge">
+              Linked
+            </div>
+          )}
+          <button
+            type="button"
+            className="mn-graph-card"
+            aria-pressed={node.id === selectedId}
+            data-testid={`mn-graph-node-${node.id}`}
+            onClick={() => onSelect(node.id)}
+          >
+            <Icon
+              name={
+                node.category === 'meeting-transcript' ? 'transcript' : 'notes'
+              }
+            />
+            <span>{recordLabel(node)}</span>
+            <Icon name="arrow" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function GraphSvg({ nodes, edges, selectedId, onSelect }: GraphSvgProps) {
   const positions = useMemo(() => layoutNodes(nodes), [nodes]);
 
@@ -136,8 +206,8 @@ function GraphSvg({ nodes, edges, selectedId, onSelect }: GraphSvgProps) {
       className="mn-graph-svg"
       data-testid="mn-graph-svg"
       viewBox={`0 0 ${VIEWBOX_SIZE} ${VIEWBOX_SIZE}`}
-      role="img"
-      aria-label="Wikilink graph"
+      role="group"
+      aria-label="Record connections"
     >
       <g className="mn-graph-edges">
         {edges
@@ -174,7 +244,7 @@ function GraphSvg({ nodes, edges, selectedId, onSelect }: GraphSvgProps) {
               data-testid={`mn-graph-node-${node.id}`}
               tabIndex={0}
               role="button"
-              aria-label={`${node.title} (${node.type})`}
+              aria-label={`${recordLabel(node)} (${node.type})`}
               aria-pressed={isSelected}
               transform={`translate(${pos.x}, ${pos.y})`}
               onClick={() => onSelect(node.id)}
@@ -187,7 +257,7 @@ function GraphSvg({ nodes, edges, selectedId, onSelect }: GraphSvgProps) {
             >
               <circle className="mn-graph-node__circle" r={NODE_RADIUS} />
               <text className="mn-graph-node__label" y={NODE_RADIUS + 14}>
-                {node.title}
+                {recordLabel(node)}
               </text>
             </g>
           );
@@ -228,7 +298,7 @@ function SharedRecallBrowser({
         />
       )}
       renderGraph={({ graph: renderedGraph, selectedId, onSelect }) => (
-        <GraphSvg
+        <RecordGraph
           nodes={renderedGraph.nodes}
           edges={renderedGraph.edges}
           selectedId={selectedId}
@@ -239,7 +309,7 @@ function SharedRecallBrowser({
         <Empty
           variant="compact"
           label="Select a record"
-          description="Click a node in the graph to see its canonical detail, provenance, lifecycle, and links."
+          description="Choose a record to read it and explore its sources and links."
         />
       }
       renderRecordLoading={() => (
@@ -273,52 +343,83 @@ function SharedRecallBrowser({
   );
 }
 
-interface GraphViewToggleProps {
+function GraphStart({ selected }: { selected: boolean }) {
+  return (
+    <div className="mn-graph-start">
+      <svg viewBox="0 0 228 104" fill="none" aria-hidden="true">
+        <path
+          d="M18 58 62 21l52 36 48-32 48 36M62 21l-1 64 53-28 53 28-5-60"
+          stroke="currentColor"
+          strokeDasharray="4 4"
+          opacity=".5"
+        />
+        <g fill="currentColor">
+          <circle cx="18" cy="58" r="4" />
+          <circle cx="62" cy="21" r="7" />
+          <circle cx="61" cy="85" r="5" />
+          <circle cx="162" cy="25" r="5" />
+          <circle cx="167" cy="85" r="7" />
+          <circle cx="210" cy="61" r="4" />
+          <circle cx="114" cy="57" r="26" opacity=".12" />
+          <circle cx="114" cy="57" r="19" />
+        </g>
+        <path
+          d="M107 47h14v20h-14zM111 52h6m-6 5h6m-6 5h3"
+          stroke="var(--mn-surface)"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+      </svg>
+      <Empty
+        variant="compact"
+        label={
+          selected ? 'No records in this store yet' : 'Explore connected notes'
+        }
+        description={
+          selected
+            ? 'Save a transcript in Capture and choose this store. Compile the notes to see how they link to the transcript.'
+            : 'Choose a knowledge store to see how notes and transcripts link together.'
+        }
+      />
+    </div>
+  );
+}
+
+interface GraphSourcePickerProps {
   view: GraphView;
   onChange: (view: GraphView) => void;
 }
 
-/** Files vs. Neo4j-view segmented toggle — two buttons, not a `<select>`,
- * since there are exactly two backends and both should stay visible/scannable
- * at once (mirrors `AnswerCard`'s `aria-pressed` toggle-button convention
- * elsewhere in this plugin). */
-function GraphViewToggle({ view, onChange }: GraphViewToggleProps) {
+function GraphSourcePicker({ view, onChange }: GraphSourcePickerProps) {
   return (
-    <fieldset className="mn-graph-view-toggle" aria-label="Graph backend">
-      <button
-        type="button"
-        className="button button--secondary button--small"
-        data-testid="mn-graph-view-files"
-        aria-pressed={view === 'files'}
-        onClick={() => onChange('files')}
+    <label className="mn-field">
+      <span className="mn-field__label">Graph source</span>
+      <select
+        className="mn-select"
+        value={view}
+        onChange={(event) =>
+          onChange(event.target.value === 'neo4j' ? 'neo4j' : 'files')
+        }
       >
-        Files
-      </button>
-      <button
-        type="button"
-        className="button button--secondary button--small"
-        data-testid="mn-graph-view-neo4j"
-        aria-pressed={view === 'neo4j'}
-        onClick={() => onChange('neo4j')}
-      >
-        Neo4j view
-      </button>
-    </fieldset>
+        <option value="files">Station (built in)</option>
+        <option value="neo4j">Neo4j® database (optional)</option>
+      </select>
+    </label>
   );
 }
 
 interface Neo4jGraphSectionProps {
+  onReturn: () => void;
   rootId: string;
   authorityKey: string;
   selectedId: string | null;
   onSelect: (id: string) => void;
 }
 
-/** The Neo4j-backed half of the toggle — its own query/mutation/rendering,
- * kept as a sibling component (not inlined into `GraphPane`) so the
- * unconfigured/error/empty states here don't tangle with the Files view's
- * own state machine. */
+/** Mount only on explicit selection so the default graph never probes Neo4j. */
 function Neo4jGraphSection({
+  onReturn,
   rootId,
   authorityKey,
   selectedId,
@@ -333,84 +434,84 @@ function Neo4jGraphSection({
 
   const graph = graphQuery.data;
 
-  const syncButton = (
-    <button
-      type="button"
-      className="button button--secondary button--small"
-      data-testid="mn-graph-neo4j-sync"
-      disabled={syncMutation.isPending}
-      onClick={() => syncMutation.mutate(rootId)}
-    >
-      {syncMutation.isPending ? 'Syncing…' : 'Sync now'}
-    </button>
-  );
+  if (graphQuery.isAuthorityLoading)
+    return (
+      <div data-testid="mn-graph-neo4j-loading">
+        <Skeleton variant="block" />
+      </div>
+    );
+  if (graphQuery.isError || !graph) {
+    const action = (
+      <button
+        type="button"
+        className="button button--secondary"
+        onClick={onReturn}
+      >
+        Use Station graph
+      </button>
+    );
+    return isNeo4jNotConfiguredError(graphQuery.error) ? (
+      <Empty
+        variant="prominent"
+        label="No external database connected"
+        description="The built-in Station graph works without setup. Ask your Station administrator to connect a Neo4j database if you need an external copy."
+        action={action}
+      />
+    ) : (
+      <ErrorState
+        title="Could not load the Neo4j graph"
+        description={errorText(graphQuery.error)}
+        action={action}
+      />
+    );
+  }
 
   return (
     <div className="mn-graph-neo4j-section">
       <div className="mn-toolbar">
-        {syncButton}
+        <p className="mn-hint">
+          Sync copies record IDs, titles, types, categories and links from this
+          store to the connected Neo4j database.
+        </p>
+        <button
+          type="button"
+          className="button button--secondary"
+          data-testid="mn-graph-neo4j-sync"
+          disabled={syncMutation.isPending}
+          onClick={() => syncMutation.mutate(rootId)}
+        >
+          {syncMutation.isPending ? 'Syncing…' : 'Sync to database'}
+        </button>
         {syncMutation.isSuccess && (
           <span className="mn-hint" data-testid="mn-graph-neo4j-sync-stats">
-            Synced: {syncMutation.data.nodesWritten} node(s) written,{' '}
-            {syncMutation.data.nodesUnchanged} unchanged;{' '}
-            {syncMutation.data.linksWritten} link(s) written,{' '}
-            {syncMutation.data.linksUnchanged} unchanged.
+            Records updated · {syncMutation.data.nodesWritten} of{' '}
+            {syncMutation.data.recordsScanned}. Links updated ·{' '}
+            {syncMutation.data.linksWritten} of {syncMutation.data.linksScanned}
+            .
           </span>
         )}
         {syncMutation.isError && (
           <span className="mn-hint" data-testid="mn-graph-neo4j-sync-error">
-            Sync failed: {errorText(syncMutation.error)}
+            Sync failed. {errorText(syncMutation.error)}
           </span>
         )}
       </div>
 
-      {graphQuery.isAuthorityLoading && (
-        <div data-testid="mn-graph-neo4j-loading">
-          <Skeleton variant="block" />
-        </div>
+      {graph.nodes.length === 0 ? (
+        <Empty
+          variant="prominent"
+          label="No records in the external graph yet"
+          description="Sync this store to copy its graph, or switch to Station to see the current records."
+        />
+      ) : (
+        <SharedRecallBrowser
+          rootId={rootId}
+          authorityKey={`${authorityKey}\u0000neo4j`}
+          graph={graph}
+          selectedId={selectedId}
+          onSelect={onSelect}
+        />
       )}
-
-      {!graphQuery.isAuthorityLoading &&
-        graphQuery.isError &&
-        isNeo4jNotConfiguredError(graphQuery.error) && (
-          <ErrorState
-            title="Neo4j graph view isn't configured"
-            description="No Neo4j graph-view connection is registered for this Station instance yet. Register one (see docs/guides/knowledge.md's Neo4j section), then use Sync now above to project this root's records into it."
-          />
-        )}
-
-      {!graphQuery.isAuthorityLoading &&
-        graphQuery.isError &&
-        !isNeo4jNotConfiguredError(graphQuery.error) && (
-          <ErrorState
-            title="Could not load the Neo4j graph view"
-            description={errorText(graphQuery.error)}
-          />
-        )}
-
-      {!graphQuery.isAuthorityLoading &&
-        !graphQuery.isError &&
-        graph &&
-        graph.nodes.length === 0 && (
-          <Empty
-            variant="prominent"
-            label="This root hasn't been synced to Neo4j yet"
-            description="Click Sync now above to project this root's records and links into the connected Neo4j graph."
-          />
-        )}
-
-      {!graphQuery.isAuthorityLoading &&
-        !graphQuery.isError &&
-        graph &&
-        graph.nodes.length > 0 && (
-          <SharedRecallBrowser
-            rootId={rootId}
-            authorityKey={`${authorityKey}\u0000neo4j`}
-            graph={graph}
-            selectedId={selectedId}
-            onSelect={onSelect}
-          />
-        )}
     </div>
   );
 }
@@ -432,6 +533,7 @@ export function GraphPane(_props: LayoutComponentProps) {
       setRootId(newRootId);
       setAuthorityKey(knowledgeRootIncarnationKey(root));
       setSelectedId(null);
+      setView('files');
     },
     [],
   );
@@ -445,21 +547,20 @@ export function GraphPane(_props: LayoutComponentProps) {
 
   return (
     <div className="mn-shell mn-graph-shell" data-testid="mn-graph-pane">
+      <h2>Graph view</h2>
       <div className="mn-toolbar">
         <RootPicker value={rootId} onChange={handleRootChange} />
-        {rootId && <GraphViewToggle view={view} onChange={handleViewChange} />}
+        {rootId && (
+          <GraphSourcePicker view={view} onChange={handleViewChange} />
+        )}
       </div>
 
-      {!rootId && (
-        <Empty
-          variant="compact"
-          label="Select a knowledge root"
-          description="Choose a personal or project knowledge root above to see its wikilink graph."
-        />
-      )}
+      {!rootId && <GraphStart selected={false} />}
 
       {rootId && authorityKey && view === 'neo4j' && (
         <Neo4jGraphSection
+          key={authorityKey}
+          onReturn={() => handleViewChange('files')}
           rootId={rootId}
           authorityKey={authorityKey}
           selectedId={selectedId}
@@ -478,7 +579,7 @@ export function GraphPane(_props: LayoutComponentProps) {
         !graphQuery.isAuthorityLoading &&
         graphQuery.isError && (
           <ErrorState
-            title="Could not load the wikilink graph"
+            title="Could not load the Station graph"
             description={errorText(graphQuery.error)}
           />
         )}
@@ -486,19 +587,15 @@ export function GraphPane(_props: LayoutComponentProps) {
       {rootId &&
         view === 'files' &&
         !graphQuery.isAuthorityLoading &&
+        !graphQuery.isError &&
         graph &&
-        graph.nodes.length === 0 && (
-          <Empty
-            variant="prominent"
-            label="This root's library is empty so far"
-            description="Capture a meeting in the Capture tab to create your first raw transcript and compiled note — they'll appear here as linked records once saved."
-          />
-        )}
+        graph.nodes.length === 0 && <GraphStart selected />}
 
       {rootId &&
         authorityKey &&
         view === 'files' &&
         !graphQuery.isAuthorityLoading &&
+        !graphQuery.isError &&
         graph &&
         graph.nodes.length > 0 && (
           <SharedRecallBrowser

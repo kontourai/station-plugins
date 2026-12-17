@@ -98,6 +98,12 @@ stops capture and cancels queued uploads. A running server operation may finish.
    that the selected line actually supports the answer. Compilation and questions send text to the configured
    model, which may be remote and charge for usage. No follow-up runs on its own.
 
+## Graph view
+
+In **Library**, choose a Knowledge store. **Station (built in)** shows records and links directly from that store. A new store starts with an illustration. Save a transcript in Capture, then compile the note to see the link. Select a record to explore its sources.
+
+**Graph source → Neo4j® database (optional)** reads a separate copy if your Station administrator has connected a Neo4j database. **Sync to database** copies IDs, titles, types, categories and links for the store. This can include private titles. Use **Station (built in)** to read the current store without syncing. Selecting another store resets the source to Station.
+
 ## Optional call detection
 
 Use Station in a Chrome or Edge tab in the same browser profile as Meet.
@@ -105,7 +111,9 @@ The companion cannot attach to the native desktop window. Joining a call
 shows a reminder only after you connect Capture. Opening the Meet home
 page or lobby leaves the recorder idle.
 
-In Chrome, open `chrome://extensions`, enable Developer mode, and load
+Choose **Set up call detection** in Capture for the steps. **Copy download link**
+provides the versioned Meeting Notes ZIP. Open it in your browser and extract it.
+Open `chrome://extensions` or `edge://extensions`, enable Developer mode, and load
 [companion](companion/) unpacked. Keep the directory in place. In Station
 select **Watch for meetings**, then click the extension on that Station tab.
 Only connect a trusted Station. The **ON** badge indicates the watching tab.
@@ -159,4 +167,4 @@ the pane loses unsaved audio and drafts. Reconnect after reopening.
 
 Run the [repository checks](https://github.com/kontourai/station-plugins#customize-a-plugin) from the main branch. The browser tests exercise simulated leave controls. The Python tests exercise native messaging filters and framing. Real conference controls, hardware, operating system banners and calendar alerts need separate device checks. Desktop detection on Windows requires independent verification.
 
-The recognizer labels channels. A shared track can include several speakers. Check names and dates against the audio. Saved text and provenance labels do not authenticate attendees. External edits to a record can invalidate a citation. Refresh Library after saving and reindex before searching new records. The optional Neo4j projection requires separate server setup.
+The recognizer labels channels. A shared track can include several speakers. Check names and dates against the audio. Saved text and provenance labels do not authenticate attendees. External edits to a record can invalidate a citation. Refresh Library after saving and reindex before searching new records. The optional external graph requires separate server setup.
