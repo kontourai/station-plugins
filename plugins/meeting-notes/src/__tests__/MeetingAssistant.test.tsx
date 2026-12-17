@@ -7,11 +7,15 @@ import {
   screen,
 } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { activate } from '../desktopWatch';
 import { MeetingAssistant } from '../MeetingAssistant';
 
+const disposers: Array<() => void> = [];
+const navigate = vi.fn();
 const showToast = vi.fn();
 const dismissToast = vi.fn();
 vi.mock('@kontourai/station-sdk', () => ({
+  useNavigation: () => ({ navigate, pathname: '/boards/my-notes' }),
   useToast: () => ({ showToast, dismissToast }),
 }));
 
@@ -90,6 +94,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  for (const release of disposers.splice(0)) release();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -445,4 +450,170 @@ test('a blocked clipboard leaves a selectable address and watch off clears setup
   ).toBeNull();
   fireEvent.click(screen.getByLabelText('Watch for meetings'));
   expect(screen.queryByText('Set up call detection')).toBeNull();
+});
+
+function desktopHost() {
+  let sample!: (value: { browser: boolean; communication: boolean }) => void;
+  let end!: (value: 'denied' | 'stopped' | 'unavailable') => void;
+  const watch = vi.fn((signal: AbortSignal, receive: typeof sample) => {
+    sample = receive;
+    return new Promise<'denied' | 'stopped' | 'unavailable'>((resolve) => {
+      end = resolve;
+      signal.addEventListener('abort', () => resolve('stopped'));
+    });
+  });
+  const send = vi.fn().mockResolvedValue(true);
+  const requestPermission = vi.fn().mockResolvedValue(true);
+  const dispose = activate({
+    audioActivity: { watch },
+    deviceNotifications: { send, requestPermission },
+  });
+  disposers.push(dispose);
+  return {
+    watch,
+    send,
+    requestPermission,
+    dispose,
+    finish: async (value: 'denied' | 'unavailable') =>
+      act(async () => end(value)),
+    tick: async (browser: boolean, ms = 2000, communication = false) => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+        sample({ browser, communication });
+      });
+    },
+  };
+}
+
+test('a desktop prompt survives leaving Capture, returns through navigation and never opens media', async () => {
+  const host = desktopHost();
+  vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+  const view = mount();
+  expect(host.watch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText('Watch for meetings'));
+  expect(screen.queryByText('Set up call detection')).toBeNull();
+  expect(screen.getByText(/Allow activity access/)).toBeTruthy();
+  await host.tick(false);
+  expect(host.requestPermission).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.click(screen.getByLabelText('System notifications'));
+  });
+  view.unmount();
+  await host.tick(true);
+  expect(showToast).not.toHaveBeenCalled();
+  await host.tick(true);
+  expect(showToast).toHaveBeenCalledOnce();
+  expect(host.send).toHaveBeenCalledOnce();
+  const actions = showToast.mock.calls[0][0].actions;
+  actions[0].onClick();
+  expect(navigate).toHaveBeenCalledWith('/boards/my-notes', { tab: 'capture' });
+  mount();
+  expect(screen.getByText('In a meeting?')).toBeTruthy();
+  await host.tick(false);
+  await host.tick(true, 16000);
+  expect(showToast).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByText('Dismiss'));
+  expect(screen.queryByText('In a meeting?')).toBeNull();
+  expect(mic).not.toHaveBeenCalled();
+  expect(share).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText('Watch for meetings'));
+  expect(host.watch.mock.calls[0][0].aborted).toBe(true);
+  await host.tick(true);
+  expect(showToast).toHaveBeenCalledOnce();
+});
+
+test('desktop prompts respect snooze and ignore samples from a disposed plugin', async () => {
+  const host = desktopHost();
+  mount();
+  fireEvent.click(screen.getByLabelText('Watch for meetings'));
+  await host.tick(false, 2000, true);
+  await host.tick(false, 2000, true);
+  expect(showToast.mock.calls[0][0].message).toContain('calling app');
+  act(() => showToast.mock.calls[0][0].actions[1].onClick());
+  await host.tick(false);
+  await host.tick(false, 60000);
+  await host.tick(true);
+  await host.tick(true);
+  expect(showToast).toHaveBeenCalledOnce();
+  await host.tick(false);
+  await host.tick(false, 1800000);
+  await host.tick(true);
+  await host.tick(true);
+  expect(showToast).toHaveBeenCalledTimes(2);
+  act(() => host.dispose());
+  expect(host.watch.mock.calls[0][0].aborted).toBe(true);
+  await host.tick(true);
+  expect(showToast).toHaveBeenCalledTimes(2);
+  expect(host.send).not.toHaveBeenCalled();
+});
+
+test('denial is actionable, and losing detection never silently ends a recording', async () => {
+  const host = desktopHost();
+  mount();
+  fireEvent.click(screen.getByLabelText('Watch for meetings'));
+  await host.finish('denied');
+  expect(screen.getByText(/Access declined/)).toBeTruthy();
+  fireEvent.click(screen.getByLabelText('Watch for meetings'));
+  await host.tick(true);
+  await host.tick(true);
+  mic.mockResolvedValue(stream());
+  share.mockResolvedValue(stream());
+  await act(async () => {
+    fireEvent.click(screen.getByText('Record meeting'));
+  });
+  await host.finish('unavailable');
+  await act(() => vi.advanceTimersByTimeAsync(80000));
+  expect(screen.getByText(/Stop recording manually/)).toBeTruthy();
+  expect(screen.getByText('Stop recording')).toBeTruthy();
+});
+
+test('real recorder flow waits through a short mute, then stops after sustained inactivity', async () => {
+  const host = desktopHost();
+  mount();
+  fireEvent.click(screen.getByLabelText('Watch for meetings'));
+  await host.tick(true);
+  await host.tick(true);
+  const local = stream();
+  mic.mockResolvedValue(local);
+  share.mockResolvedValue(stream());
+  await act(async () => {
+    fireEvent.click(screen.getByText('Record meeting'));
+  });
+  expect(mic).toHaveBeenCalledOnce();
+  await host.tick(false);
+  await host.tick(true, 40000);
+  expect(local.track.stop).not.toHaveBeenCalled();
+  await host.tick(false);
+  await host.tick(false, 60000);
+  await act(() => vi.advanceTimersByTimeAsync(12000));
+  expect(local.track.stop).toHaveBeenCalledOnce();
+  expect(upload).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('Append all to transcript')).toBeTruthy();
+});
+
+test('desktop activity returning during the stop countdown cancels it, and a user can turn off the watch mid-recording', async () => {
+  const host = desktopHost();
+  mount();
+  fireEvent.click(screen.getByLabelText('Watch for meetings'));
+  await host.tick(true);
+  await host.tick(true);
+  const local = stream();
+  mic.mockResolvedValue(local);
+  share.mockResolvedValue(stream());
+  await act(async () => {
+    fireEvent.click(screen.getByText('Record meeting'));
+  });
+  await host.tick(false);
+  await host.tick(false, 60000);
+  expect(screen.getByText(/Stopping shortly/)).toBeTruthy();
+  await host.tick(true);
+  await host.tick(true);
+  await host.tick(true, 13000);
+  expect(screen.queryByText(/Stopping shortly/)).toBeNull();
+  expect(local.track.stop).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText('Watch for meetings'));
+  expect(host.watch.mock.calls[0][0].aborted).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(80000));
+  expect(local.track.stop).not.toHaveBeenCalled();
+  expect(screen.getByText(/Stop recording manually/)).toBeTruthy();
 });

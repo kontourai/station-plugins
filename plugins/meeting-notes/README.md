@@ -106,6 +106,26 @@ In **Library**, choose a Knowledge store. **Station (built in)** shows records a
 
 ## Optional call detection
 
+### Station Desktop preview
+
+In **Capture**, turn on **Watch for meetings** and approve the session in the
+Station window. Supported local desktop builds use Core Audio on macOS, WASAPI
+on Windows and PipeWire or PulseAudio on Linux. No browser extension is needed.
+Station shares only two signals with the app. A browser or a calling app is
+using an input. Neither identifies a meeting. A muted call can be missed, and
+using voice search can trigger a reminder. Opening a Meet link alone is insufficient.
+
+Choose **Open recorder** in Station or snooze reminders for 30 minutes. Turn on
+**System notifications** separately for banners while Station is in the background.
+The watch continues when you leave Capture. Stop it with the same switch or quit
+Station. Recording always requires a separate action. Keep Capture open while
+recording. For recordings started from a reminder, **Keep recording** disables
+the automatic stop after about a minute without activity. If monitoring fails,
+stop the recording manually. Sharing remote audio depends on the device picker.
+If it offers no audio, record the microphone alone or import a recording.
+
+### Browser companion
+
 Use Station in a Chrome or Edge tab in the same browser profile as Meet.
 The companion cannot attach to the native desktop window. Joining a call
 shows a reminder only after you connect Capture. Opening the Meet home

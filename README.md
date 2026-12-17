@@ -4,7 +4,7 @@ On a Station with the Kontour catalog, choose **Apps → Discover → Kontour AI
 
 | App | Workflow | Source |
 | --- | --- | --- |
-| [Meeting Notes](plugins/meeting-notes/) | Capture with consent, review a transcript and create follow-ups. | [1.1.2](https://github.com/kontourai/station-plugins/tree/meeting-notes-v1.1.2) |
+| [Meeting Notes](plugins/meeting-notes/) | Capture with consent, review a transcript and create follow-ups. | [1.2.0](https://github.com/kontourai/station-plugins/tree/meeting-notes-v1.2.0) |
 | [Product Workshop](plugins/product-workshop/) | Choose a focus and test a product idea in chat. | [1.0.0](https://github.com/kontourai/station-plugins/tree/product-workshop-v1.0.0) |
 | [Engineering Toolkit](plugins/matt-pocock-engineering/) | Clarify a decision, write a spec and review a breakdown before publication. | [1.1.0](https://github.com/kontourai/station-plugins/tree/matt-pocock-engineering-v1.1.0) |
 | [Knowledge Library](plugins/knowledge-library/) | Find a decision and follow its connections back to the source. | [1.1.0](https://github.com/kontourai/station-plugins/tree/knowledge-library-v1.1.0) |

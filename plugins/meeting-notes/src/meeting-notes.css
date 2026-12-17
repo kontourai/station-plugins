@@ -1056,3 +1056,29 @@
   display: block;
   overflow-wrap: anywhere;
 }
+
+.mn-device-watch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--k-space-3);
+  padding-block: var(--k-space-3);
+  border-block: 1px solid var(--mn-line);
+}
+.mn-device-watch .mn-option {
+  flex: 1 1 16rem;
+}
+.mn-device-watch .mn-switch {
+  width: min(12rem, 100%);
+}
+.mn-device-watch small {
+  color: var(--mn-muted);
+}
+.mn-device-watch [role="alert"] {
+  flex-basis: 100%;
+}
+@container capture (max-width: 690px) {
+  .mn-device-watch .mn-switch {
+    width: 100%;
+  }
+}
