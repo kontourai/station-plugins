@@ -8,6 +8,7 @@ import { AskPane } from './AskPane';
 import { CaptureModal } from './CaptureModal';
 import { GraphPane } from './GraphPane';
 
+export { activate } from './desktopWatch';
 export { AskPane } from './AskPane';
 export { CaptureModal } from './CaptureModal';
 export { GraphPane } from './GraphPane';

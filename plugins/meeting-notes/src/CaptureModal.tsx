@@ -17,6 +17,7 @@ import {
   invokeCompileAgent,
 } from './compile';
 import { MeetingActions } from './MeetingActions';
+import { stopDesktopWatch } from './desktopWatch';
 import { MeetingAssistant } from './MeetingAssistant';
 import {
   AssistantSetup,
@@ -69,6 +70,23 @@ function CaptureDraft({ apiBase }: { apiBase: string }) {
     !previews.isError &&
     previews.data?.some((item) => item.id === id && item.enabled);
   const { assistant, teamTemplate, settings } = useMeetingPreferences();
+  const speechEnabled = enabled('local-speech');
+  useEffect(() => {
+    if (
+      settings.isError ||
+      previews.isError ||
+      (settings.data && !assistant) ||
+      speechEnabled === false
+    ) {
+      stopDesktopWatch();
+    }
+  }, [
+    assistant,
+    settings.data,
+    settings.isError,
+    speechEnabled,
+    previews.isError,
+  ]);
   const [template, setTemplate] = useState('');
   const [custom, setCustom] = useState('');
   const instructions = assistant
@@ -240,7 +258,7 @@ function CaptureDraft({ apiBase }: { apiBase: string }) {
         !previews.isLoading &&
         (!supportsSpeech ? (
           <p>Update Station for audio recording and transcription.</p>
-        ) : enabled('local-speech') ? (
+        ) : speechEnabled ? (
           <>
             <SpeechTools apiBase={apiBase} />
             <MeetingAssistant

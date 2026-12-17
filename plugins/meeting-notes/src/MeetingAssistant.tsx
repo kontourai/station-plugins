@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useCallAlerts, useCallDetection } from './detection';
+import { DesktopDetection, DesktopToggle } from './DesktopDetection';
+import {
+  useDesktopWatch,
+  dismissDesktopCall,
+  setRecording,
+} from './desktopWatch';
 import { DetectionSetup } from './DetectionSetup';
 import { Icon, InputMeters, Soundmark } from './MeetingVisuals';
 import { ReviewAudio } from './ReviewAudio';
@@ -39,7 +45,13 @@ export function MeetingAssistant({
   const [alertError, setAlertError] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
   const [dismissed, setDismissed] = useState<string>();
-  const { call, connected, native } = useCallDetection(watch);
+  const desktop = useDesktopWatch();
+  const {
+    call: browserCall,
+    connected,
+    native,
+  } = useCallDetection(watch && !desktop.supported);
+  const call = desktop.supported ? desktop.call : browserCall;
   const [shared, setShared] = useState(true);
   const [rolling, setRolling] = useState(false);
   const [phase, setPhase] = useState<Phase>('ready');
@@ -60,6 +72,11 @@ export function MeetingAssistant({
   const canShare = !!navigator.mediaDevices?.getDisplayMedia;
 
   useEffect(() => () => operation.current?.abort(), []);
+  useEffect(() => {
+    if (!desktop.supported || (!active && phase !== 'requesting')) return;
+    setRecording(true);
+    return () => setRecording(false);
+  }, [desktop.supported, active, phase]);
   useEffect(() => {
     if (!active && !pending) return;
     function warn(event: BeforeUnloadEvent) {
@@ -82,9 +99,20 @@ export function MeetingAssistant({
   }, [phase]);
   useEffect(() => {
     if (!tracked || call?.id === tracked || !active) return;
+    if (desktop.supported && desktop.status !== 'watching') {
+      setNotice(
+        'Reminders disconnected. Stop recording manually when the meeting ends.',
+      );
+      setTracked(undefined);
+      return;
+    }
+    if (desktop.supported && call) {
+      setTracked(call.id);
+      return;
+    }
     const grace = setTimeout(() => recording.current?.stop(), 12_000);
     return () => clearTimeout(grace);
-  }, [tracked, call?.id, active]);
+  }, [tracked, call, active, desktop.supported, desktop.status]);
 
   function reset() {
     operation.current?.abort();
@@ -157,9 +185,12 @@ export function MeetingAssistant({
     }
   }
 
-  const prompt = call && call.id !== dismissed ? call : undefined;
+  const prompt =
+    call && call.id !== dismissed && !desktop.dismissed && !desktop.quiet
+      ? call
+      : undefined;
   useCallAlerts(
-    phase === 'ready' && available ? prompt : undefined,
+    phase === 'ready' && available && !desktop.supported ? prompt : undefined,
     system,
     heading,
   );
@@ -196,22 +227,27 @@ export function MeetingAssistant({
           <Icon name="wave" />
           Meeting assistant
         </h2>
-        <label className="mn-switch">
-          <input
-            type="checkbox"
-            checked={watch}
-            disabled={active || phase === 'requesting'}
-            onChange={(e) => {
-              setWatch(e.target.checked);
-              setDismissed(undefined);
-              setSystem(false);
-              setAlertError('');
-            }}
-          />{' '}
-          Watch for meetings
-        </label>
+        {desktop.supported ? (
+          <DesktopToggle disabled={active || phase === 'requesting'} />
+        ) : (
+          <label className="mn-switch">
+            <input
+              type="checkbox"
+              checked={watch}
+              disabled={active || phase === 'requesting'}
+              onChange={(e) => {
+                setWatch(e.target.checked);
+                setDismissed(undefined);
+                setSystem(false);
+                setAlertError('');
+              }}
+            />{' '}
+            Watch for meetings
+          </label>
+        )}
       </header>
-      {watch && (
+      {desktop.supported && <DesktopDetection />}
+      {!desktop.supported && watch && (
         <div className="mn-heading">
           <div
             className="mn-connection"
@@ -238,19 +274,23 @@ export function MeetingAssistant({
           {alertError && <small role="status">{alertError}</small>}
         </div>
       )}
-      {watch && !connected && <DetectionSetup />}
+      {!desktop.supported && watch && !connected && <DetectionSetup />}
       {phase === 'ready' && (
         <>
           <div className="mn-hero">
             <div>
               <h3 ref={heading} tabIndex={-1} aria-live="polite">
                 {prompt
-                  ? `${prompt.service} call detected`
+                  ? desktop.supported
+                    ? 'In a meeting?'
+                    : `${prompt.service} call detected`
                   : 'Capture a meeting'}
               </h3>
               <p>
                 {prompt
-                  ? 'Start with everyone’s permission. Recording stops when you leave.'
+                  ? desktop.supported
+                    ? `${prompt.service} is using your mic. Get everyone’s permission before recording.`
+                    : 'Start with everyone’s permission. Recording stops when you leave.'
                   : 'Record with everyone’s permission or import audio to create a transcript.'}
               </p>
               <div className="mn-actions">
@@ -261,14 +301,20 @@ export function MeetingAssistant({
                     onClick={() => void start(prompt?.id)}
                   >
                     <Icon name="record" />
-                    {prompt ? 'Record until I leave' : 'Record meeting'}
+                    {prompt && !desktop.supported
+                      ? 'Record until I leave'
+                      : 'Record meeting'}
                   </button>
                 )}
                 {prompt && (
                   <button
                     type="button"
                     className="button button--secondary"
-                    onClick={() => setDismissed(prompt.id)}
+                    onClick={() =>
+                      desktop.supported
+                        ? dismissDesktopCall()
+                        : setDismissed(prompt.id)
+                    }
                   >
                     Dismiss
                   </button>
@@ -414,6 +460,20 @@ export function MeetingAssistant({
               Stop recording
             </button>
           </div>
+          {desktop.supported && tracked && call && (
+            <small role="status">
+              {desktop.quiet
+                ? 'Mic activity stopped. Recording will end after about a minute.'
+                : 'Recording ends after about a minute without call activity.'}{' '}
+              <button
+                type="button"
+                className="button button--secondary"
+                onClick={() => setTracked(undefined)}
+              >
+                Keep recording
+              </button>
+            </small>
+          )}
           {recording.current && (
             <InputMeters
               inputs={recording.current.inputs}

@@ -5,8 +5,8 @@
       "id": "meeting-notes",
       "displayName": "Meeting Notes",
       "description": "Turn calls into searchable notes and follow-ups you can assign.",
-      "version": "1.1.2",
-      "source": "https://github.com/kontourai/station-plugins.git#meeting-notes-v1.1.2",
+      "version": "1.2.0",
+      "source": "https://github.com/kontourai/station-plugins.git#meeting-notes-v1.2.0",
       "showcase": {
         "alt": "A recording becomes a weekly sync note with a checked follow-up.",
         "steps": [
@@ -23,7 +23,7 @@
             "detail": "Compile a linked note, then edit a suggested task or export a calendar reminder."
           }
         ],
-        "setup": "Choose a store in Capture to save notes. Enable Meeting assistant and Local speech for recording. Call detection needs the companion and an open Capture tab. Summaries use your model."
+        "setup": "Choose a store in Capture to save notes. Enable Meeting assistant and Local speech for recording. Supported desktop builds can detect mic use directly. Browser reminders use the companion. Summaries use your model."
       }
     },
     {
