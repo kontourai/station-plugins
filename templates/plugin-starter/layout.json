@@ -1,5 +1,0 @@
-{
-  "name": "Project Snapshot",
-  "slug": "plugin-starter",
-  "tabs": [{ "id": "summary", "label": "Summary", "component": "starter-summary" }]
-}
