@@ -1,0 +1,83 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "ci-guardian",
+  "version": "1.0.0",
+  "description": "Monitor main-branch CI health, claim TTL-bounded ci-incident/v1 worker leases with @kontourai/plumb, coordinate triage and remediation, and measure Landing Tax % efficiency.",
+  "license": "Apache-2.0",
+  "keywords": [
+    "ci",
+    "guardian",
+    "plumb",
+    "incidents",
+    "landing-tax"
+  ],
+  "extensions": {
+    "io.kontourai.station": {
+      "schemaVersion": "1.0",
+      "title": "CI Guardian",
+      "sdkVersion": ">=0.8.0",
+      "entrypoint": "./src/index.tsx",
+      "capabilities": [
+        "chat",
+        "navigation",
+        "agents"
+      ],
+      "permissions": [
+        "navigation.dock",
+        "tools.invoke",
+        "agents.invoke"
+      ],
+      "settings": [
+        {
+          "key": "defaultRepository",
+          "title": "Default repository",
+          "type": "string",
+          "description": "GitHub repository in owner/repo format to inspect by default."
+        }
+      ],
+      "secretReferences": [
+        {
+          "key": "GITHUB_TOKEN",
+          "title": "GitHub token",
+          "description": "Optional token with repo and issues scope for GitHubIssueLeaseStore and PR Landing Tax queries."
+        }
+      ],
+      "agents": [
+        {
+          "slug": "ci-guardian",
+          "source": "./agents/ci-guardian/agent.json"
+        }
+      ],
+      "workspacePanes": [
+        {
+          "version": "1.0",
+          "id": "pane:plugin%3Aci-guardian:ci-guardian:workspace",
+          "name": "CI Guardian",
+          "rendererId": "renderer:plugin%3Aci-guardian:plugin-component:ci-guardian-workspace",
+          "renderer": {
+            "kind": "plugin-component",
+            "name": "ci-guardian-workspace"
+          },
+          "placement": {
+            "supportedRegions": [
+              "primary"
+            ],
+            "preferredRegion": "primary"
+          },
+          "modes": [
+            {
+              "id": "default"
+            }
+          ],
+          "provenance": {
+            "origin": "plugin",
+            "pluginId": "ci-guardian"
+          },
+          "lifecycle": {
+            "stage": "stable"
+          }
+        }
+      ]
+    }
+  }
+}
