@@ -44,11 +44,15 @@ interface GitHubPrCommitRow {
   };
 }
 
+interface GitHubWorkflowRunRow {
+  readonly conclusion?: string | null;
+  readonly status?: string | null;
+  readonly path?: string | null;
+  readonly event?: string | null;
+}
+
 interface GitHubWorkflowRunsResponse {
-  readonly workflow_runs?: readonly {
-    readonly conclusion?: string | null;
-    readonly status?: string | null;
-  }[];
+  readonly workflow_runs?: readonly GitHubWorkflowRunRow[];
 }
 
 export interface GitHubClientConfig {
@@ -237,10 +241,23 @@ export class GuardianGitHubClient {
 
     try {
       const runs = await this.getJson<GitHubWorkflowRunsResponse>(
-        `/repos/${repository}/actions/runs?branch=main&per_page=1`,
+        `/repos/${repository}/actions/runs?branch=main&event=push&status=completed&per_page=20`,
         `main workflow runs for ${repository}`,
       );
-      const latest = runs.workflow_runs?.[0];
+      const completedPushRuns = (
+        Array.isArray(runs.workflow_runs) ? runs.workflow_runs : []
+      ).filter(
+        (run) =>
+          run &&
+          run.status === 'completed' &&
+          (!run.event || run.event === 'push') &&
+          typeof run.conclusion === 'string' &&
+          run.conclusion !== 'skipped',
+      );
+      const latest =
+        completedPushRuns.find(
+          (run) => run.path === '.github/workflows/ci.yml',
+        ) ?? completedPushRuns[0];
       if (!latest) return 'green';
       if (latest.conclusion === 'success') return 'green';
       if (
@@ -261,18 +278,48 @@ export class GuardianGitHubClient {
     readonly state: 'closed' | 'open' | 'all';
   }): Promise<PullRequestSample[]> {
     const repository = validateRepository(options.repository);
-    const pulls = await this.getJson<GitHubPullRow[]>(
-      `/repos/${repository}/pulls?state=${options.state}&sort=updated&direction=desc&per_page=${options.limit}`,
-      `pull requests for ${repository}`,
-    );
+    const selected: GitHubPullRow[] = [];
+    const seenNumbers = new Set<number>();
+
+    if (options.state === 'closed') {
+      const perPage = Math.min(100, Math.max(options.limit * 4, 40));
+      const maxPages = 3;
+      for (
+        let page = 1;
+        page <= maxPages && selected.length < options.limit;
+        page++
+      ) {
+        const pageRows = await this.getJson<GitHubPullRow[]>(
+          `/repos/${repository}/pulls?state=closed&sort=updated&direction=desc&per_page=${perPage}&page=${page}`,
+          `pull requests for ${repository} (page ${page})`,
+        );
+        if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+        for (const pr of pageRows) {
+          if (!pr || typeof pr.number !== 'number') continue;
+          if (!pr.merged_at) continue;
+          if (seenNumbers.has(pr.number)) continue;
+          seenNumbers.add(pr.number);
+          selected.push(pr);
+          if (selected.length >= options.limit) break;
+        }
+        if (pageRows.length < perPage) break;
+      }
+    } else {
+      const pulls = await this.getJson<GitHubPullRow[]>(
+        `/repos/${repository}/pulls?state=${options.state}&sort=updated&direction=desc&per_page=${options.limit}`,
+        `pull requests for ${repository}`,
+      );
+      for (const pr of Array.isArray(pulls) ? pulls : []) {
+        if (!pr || typeof pr.number !== 'number') continue;
+        if (seenNumbers.has(pr.number)) continue;
+        seenNumbers.add(pr.number);
+        selected.push(pr);
+        if (selected.length >= options.limit) break;
+      }
+    }
 
     const samples: PullRequestSample[] = [];
-    for (const pr of (Array.isArray(pulls) ? pulls : []).slice(
-      0,
-      options.limit,
-    )) {
-      if (!pr || typeof pr.number !== 'number') continue;
-      if (options.state === 'closed' && pr.merged_at === null) continue;
+    for (const pr of selected.slice(0, options.limit)) {
       const commits = await this.getJson<GitHubPrCommitRow[]>(
         `/repos/${repository}/pulls/${pr.number}/commits?per_page=100`,
         `commits for ${repository}#${pr.number}`,
