@@ -658,3 +658,248 @@ describe('plugins/ci-guardian bundled MCP server (offline local state fallback)'
     expect(release.outcomeRecorded).toBe(true);
   });
 });
+
+describe('plugins/ci-guardian bundled MCP server (live GitHub regression cases)', () => {
+  const REPO = 'kontourai/busy-repo';
+
+  let mockServer: Server;
+  let mockOrigin: string;
+  let dataDir: string;
+  let client: Client;
+  let workflowRunsPayload: Array<{
+    status: string;
+    conclusion: string | null;
+    path?: string;
+    event?: string;
+  }> = [];
+  const recordedRunsQueries: URLSearchParams[] = [];
+  const recordedPullsQueries: URLSearchParams[] = [];
+
+  // 45 closed-without-merging PRs ahead of 7 merged PRs so page 1 (per_page=40)
+  // has zero merged PRs and page 2 has 5 unmerged + 7 merged PRs.
+  const closedPulls: MockPullRequest[] = [
+    ...Array.from({ length: 45 }, (_, idx) => ({
+      number: 900 - idx,
+      title: `chore: abandoned draft #${900 - idx}`,
+      html_url: `https://github.com/${REPO}/pull/${900 - idx}`,
+      state: 'closed',
+      created_at: '2026-12-25T10:00:00.000Z',
+      merged_at: null,
+      user: { login: 'bot' },
+      head: { ref: `abandoned-${900 - idx}` },
+      commits: [],
+    })),
+    ...Array.from({ length: 7 }, (_, idx) => {
+      const prNumber = 800 - idx;
+      return {
+        number: prNumber,
+        title: `fix: real merged change #${prNumber}`,
+        html_url: `https://github.com/${REPO}/pull/${prNumber}`,
+        state: 'closed',
+        created_at: '2026-12-24T10:00:00.000Z',
+        merged_at: '2026-12-24T12:00:00.000Z',
+        user: { login: 'dev' },
+        head: { ref: `fix/merged-${prNumber}` },
+        commits: [
+          {
+            sha: `build-${prNumber}`,
+            parents: [{ sha: 'base' }],
+            commit: {
+              message: `fix: initial commit for #${prNumber}`,
+              author: { date: '2026-12-24T09:30:00.000Z' },
+              committer: { date: '2026-12-24T09:30:00.000Z' },
+            },
+          },
+          {
+            sha: `post-${prNumber}`,
+            parents: [{ sha: `build-${prNumber}` }],
+            commit: {
+              message: `fix: follow-up after CI on #${prNumber}`,
+              author: { date: '2026-12-24T11:00:00.000Z' },
+              committer: { date: '2026-12-24T11:00:00.000Z' },
+            },
+          },
+        ],
+      };
+    }),
+  ];
+
+  beforeAll(async () => {
+    mockServer = createServer((req, res) => {
+      const parsed = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const { pathname, searchParams } = parsed;
+
+      if (req.method === 'GET' && pathname === `/repos/${REPO}/issues`) {
+        sendJson(res, 200, []);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === `/repos/${REPO}/actions/runs`) {
+        recordedRunsQueries.push(new URLSearchParams(searchParams));
+        const eventFilter = searchParams.get('event');
+        const statusFilter = searchParams.get('status');
+        const perPage = Number(searchParams.get('per_page') ?? '30');
+        const filtered = workflowRunsPayload
+          .filter((run) => (!eventFilter ? true : run.event === eventFilter))
+          .filter((run) => (!statusFilter ? true : run.status === statusFilter))
+          .slice(0, perPage);
+        sendJson(res, 200, { workflow_runs: filtered });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === `/repos/${REPO}/pulls`) {
+        recordedPullsQueries.push(new URLSearchParams(searchParams));
+        const perPage = Number(searchParams.get('per_page') ?? '30');
+        const page = Number(searchParams.get('page') ?? '1');
+        const start = (page - 1) * perPage;
+        const slice = closedPulls
+          .slice(start, start + perPage)
+          .map(({ commits: _commits, ...rest }) => rest);
+        sendJson(res, 200, slice);
+        return;
+      }
+
+      const prCommitsMatch = pathname.match(
+        new RegExp(`^/repos/${REPO}/pulls/(\\d+)/commits$`),
+      );
+      if (prCommitsMatch && req.method === 'GET') {
+        const prNumber = Number(prCommitsMatch[1]);
+        const pr = closedPulls.find((entry) => entry.number === prNumber);
+        sendJson(res, 200, pr?.commits ?? []);
+        return;
+      }
+
+      sendJson(res, 404, { message: `Unhandled mock route: ${pathname}` });
+    });
+
+    mockServer.listen(0, '127.0.0.1');
+    await once(mockServer, 'listening');
+    mockOrigin = `http://127.0.0.1:${(mockServer.address() as { port: number }).port}`;
+
+    dataDir = mkdtempSync(join(tmpdir(), 'ci-guardian-regression-test-'));
+    client = new Client({ name: 'ci-guardian-regression', version: '1.0.0' });
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [SERVER_BUNDLE],
+        env: {
+          PLUGIN_DATA: dataDir,
+          CI_GUARDIAN_DATA_DIR: dataDir,
+          CI_GUARDIAN_GITHUB_API_URL: mockOrigin,
+          CI_GUARDIAN_REPOS: REPO,
+          CI_GUARDIAN_WORKER_ID: 'station-regression-box',
+          CI_GUARDIAN_TEST_NOW: '2026-12-25T19:00:00.000Z',
+          GITHUB_TOKEN: 'ghp_test_token_regression',
+          PATH: process.env.PATH ?? '',
+        },
+      }),
+    );
+  });
+
+  afterAll(async () => {
+    await client?.close();
+    mockServer?.close();
+    if (dataDir) rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  it('over-fetches and filters merged PRs before slicing when closed-unmerged PRs sit ahead of merged PRs', async () => {
+    recordedPullsQueries.length = 0;
+
+    const report = await callToolJson<{
+      source: string;
+      prCount: number;
+      averageLandingTaxPct: number;
+      pullRequests: Array<{ number: number; state: string }>;
+    }>(client, 'ci_guardian_landing_tax', {
+      repository: REPO,
+      limit: 5,
+      state: 'closed',
+    });
+
+    expect(report.source).toBe('github');
+    expect(report.prCount).toBe(5);
+    expect(report.averageLandingTaxPct).toBe(50);
+    expect(report.pullRequests.map((pr) => pr.number)).toEqual([
+      800, 799, 798, 797, 796,
+    ]);
+    expect(report.pullRequests.every((pr) => pr.state === 'merged')).toBe(true);
+    expect(recordedPullsQueries.map((q) => q.get('page'))).toEqual(['1', '2']);
+    expect(recordedPullsQueries[0]?.get('per_page')).toBe('40');
+  });
+
+  it('infers green trunkHealth from completed ci.yml push run despite in-progress, skipped, or non-CI runs ahead of it', async () => {
+    recordedRunsQueries.length = 0;
+    workflowRunsPayload = [
+      {
+        status: 'in_progress',
+        conclusion: null,
+        path: '.github/workflows/main-health.yml',
+        event: 'schedule',
+      },
+      {
+        status: 'in_progress',
+        conclusion: null,
+        path: '.github/workflows/pages.yml',
+        event: 'push',
+      },
+      {
+        status: 'completed',
+        conclusion: 'skipped',
+        path: '.github/workflows/docs.yml',
+        event: 'push',
+      },
+      {
+        status: 'completed',
+        conclusion: 'cancelled',
+        path: '.github/workflows/pages.yml',
+        event: 'push',
+      },
+      {
+        status: 'completed',
+        conclusion: 'success',
+        path: '.github/workflows/ci.yml',
+        event: 'push',
+      },
+    ];
+
+    const status = await callToolJson<{
+      source: string;
+      trunkHealth: string;
+      episodes: unknown[];
+    }>(client, 'ci_guardian_status', { repository: REPO });
+
+    expect(status.source).toBe('github');
+    expect(status.episodes).toEqual([]);
+    expect(status.trunkHealth).toBe('green');
+
+    expect(recordedRunsQueries).toHaveLength(1);
+    expect(recordedRunsQueries[0]?.get('branch')).toBe('main');
+    expect(recordedRunsQueries[0]?.get('event')).toBe('push');
+    expect(recordedRunsQueries[0]?.get('status')).toBe('completed');
+    expect(recordedRunsQueries[0]?.get('per_page')).toBe('20');
+  });
+
+  it('falls back to latest non-skipped completed push run when ci.yml is absent from the window', async () => {
+    workflowRunsPayload = [
+      {
+        status: 'completed',
+        conclusion: 'skipped',
+        path: '.github/workflows/docs.yml',
+        event: 'push',
+      },
+      {
+        status: 'completed',
+        conclusion: 'failure',
+        path: '.github/workflows/main-check.yml',
+        event: 'push',
+      },
+    ];
+
+    const brokenStatus = await callToolJson<{ trunkHealth: string }>(
+      client,
+      'ci_guardian_status',
+      { repository: REPO },
+    );
+    expect(brokenStatus.trunkHealth).toBe('broken');
+  });
+});
