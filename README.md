@@ -9,6 +9,7 @@ On a Station with the Kontour catalog, choose **Apps → Discover → Kontour AI
 | [Engineering Toolkit](plugins/matt-pocock-engineering/) | Clarify a decision, write a spec and review a breakdown before publication. | [1.1.0](https://github.com/kontourai/station-plugins/tree/matt-pocock-engineering-v1.1.0) |
 | [Knowledge Library](plugins/knowledge-library/) | Find a decision and follow its connections back to the source. | [1.1.0](https://github.com/kontourai/station-plugins/tree/knowledge-library-v1.1.0) |
 | [Project Board](plugins/project-board/) | Filter live Builder tasks by stage and find blocked work. | [1.0.0](https://github.com/kontourai/station-plugins/tree/project-board-v1.0.0) |
+| [CI Guardian](plugins/ci-guardian/) | Watch main-branch CI, claim failing builds with worker leases and measure Landing Tax %. | [1.0.0](https://github.com/kontourai/station-plugins/tree/ci-guardian-v1.0.0) |
 | [Drops](https://github.com/kontourai/drops) | Prepare for timed product releases and watch availability. You check out. | [0.2.0](https://github.com/kontourai/drops/tree/v0.2.0) |
 
 For a Drops sidebar app, enable **Plugin apps** in Station’s Feature Previews. Background checks need their own authorization. See the [catalog verification and setup notes](docs/verification.md).

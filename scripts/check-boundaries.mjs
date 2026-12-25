@@ -35,13 +35,16 @@ function checkPackage(folder, name) {
     assert.equal(listing.version, manifest.version);
     assert.equal(listing.source, 'https://github.com/kontourai/station-plugins.git#' + name + '-v' + manifest.version);
   }
-  if (manifest.$schema === 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json') {
+  const station = manifest.extensions?.['io.kontourai.station'];
+  const workspace = station?.entrypoint !== undefined;
+  if (manifest.$schema === 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json' && !workspace) {
     checkExperiences(dir, manifest);
     return;
   }
   assert.equal(manifest.version, json(dir + '/package.json').version);
   const root = dir + '/src';
-  assert(realpathSync(resolve(dir, manifest.entrypoint)).startsWith(root + sep));
+  const entrypoint = workspace ? station.entrypoint : manifest.entrypoint;
+  assert(realpathSync(resolve(dir, entrypoint)).startsWith(root + sep));
   const files = readdirSync(root, {recursive:true, withFileTypes:true});
   for (const entry of files) {
     const path = resolve(entry.parentPath, entry.name);

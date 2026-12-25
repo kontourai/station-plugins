@@ -150,6 +150,31 @@
         ],
         "setup": "Add the layout to a project with Builder activity. This read-only view leaves existing Boards and saved layouts in place."
       }
+    },
+    {
+      "id": "ci-guardian",
+      "displayName": "CI Guardian",
+      "description": "Watch main-branch CI, claim a failing build so only one worker repairs it and see how much landing costs.",
+      "version": "1.0.0",
+      "source": "https://github.com/kontourai/station-plugins.git#ci-guardian-v1.0.0",
+      "showcase": {
+        "alt": "A red failing build card is claimed, repaired and turns into a green check on a trunk health board.",
+        "steps": [
+          {
+            "title": "See what broke",
+            "detail": "Open CI Guardian to see open main-branch failures, the failed jobs and the commits most likely to blame."
+          },
+          {
+            "title": "Claim the repair",
+            "detail": "Claim a time-limited lease. If another worker already holds it, you see who and when it expires."
+          },
+          {
+            "title": "Hand it to the agent",
+            "detail": "Send the failure to the CI Guardian agent to triage it, then release the lease with the outcome."
+          }
+        ],
+        "setup": "Add a repository in settings. Without a GitHub token the pane keeps local state only. A token with repo and issues scope enables live incidents."
+      }
     }
   ],
   "tools": []

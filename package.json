@@ -9,13 +9,14 @@
   "scripts": {
     "dependencies:ci": "pnpm install --frozen-lockfile",
     "check:boundaries": "node scripts/check-boundaries.mjs",
-    "typecheck": "tsc --noEmit -p plugins/meeting-notes && tsc --noEmit -p plugins/knowledge-library && tsc --noEmit -p plugins/project-board && tsc --noEmit -p templates/plugin-starter",
-    "build": "npm run build --prefix plugins/meeting-notes && npm run build --prefix plugins/knowledge-library && npm run build --prefix plugins/project-board && npm run build --prefix templates/plugin-starter",
-    "test": "npm test --prefix plugins/meeting-notes && npm test --prefix plugins/knowledge-library && npm test --prefix plugins/project-board",
+    "typecheck": "tsc --noEmit -p plugins/meeting-notes && tsc --noEmit -p plugins/knowledge-library && tsc --noEmit -p plugins/project-board && tsc --noEmit -p plugins/ci-guardian && tsc --noEmit -p templates/plugin-starter",
+    "build": "npm run build --prefix plugins/meeting-notes && npm run build --prefix plugins/knowledge-library && npm run build --prefix plugins/project-board && npm run build --prefix plugins/ci-guardian && npm run build --prefix templates/plugin-starter",
+    "test": "npm test --prefix plugins/meeting-notes && npm test --prefix plugins/knowledge-library && npm test --prefix plugins/project-board && npm test --prefix plugins/ci-guardian",
     "test:companion": "python3 -B -m unittest discover -s plugins/meeting-notes/companion && node plugins/meeting-notes/companion/verify.mjs",
     "check": "node scripts/catalog.mjs --check && npm run check:boundaries && npm run typecheck && npm test && npm run build",
     "catalog": "node scripts/catalog.mjs",
-    "package:board": "node scripts/package-board.mjs"
+    "package:board": "node scripts/package-board.mjs",
+    "bundle:ci-guardian": "npm run bundle:server --prefix plugins/ci-guardian"
   },
   "devDependencies": {
     "@kontourai/station-sdk": "0.8.0",
@@ -34,6 +35,10 @@
     "@types/node": "^24.0.0",
     "esbuild": "0.28.2",
     "playwright": "1.65.1",
-    "@kontourai/console-ui": "0.3.0"
+    "@kontourai/console-ui": "0.3.0",
+    "@kontourai/plumb": "0.3.0",
+    "@modelcontextprotocol/server": "2.5.0",
+    "@modelcontextprotocol/client": "2.5.0",
+    "zod": "4.6.6"
   }
 }
