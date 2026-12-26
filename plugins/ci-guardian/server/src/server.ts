@@ -149,7 +149,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
     'ci_guardian_status',
     {
       description:
-        'List open ci-incident/v1 episodes (default Plumb label "plumb:ci-incident"), active TTL-bounded claim leases, and main-branch trunk health verified strictly by canonical main push .github/workflows/ci.yml runs. Returns "unknown" when no canonical ci.yml evidence exists and "unavailable" on GitHub Actions API failure or offline local state.',
+        'List unresolved ci-incident/v1 episodes (default Plumb label "plumb:ci-incident"), active TTL-bounded claim leases, and main-branch trunk health verified strictly by canonical main push .github/workflows/ci.yml runs. Returns "unknown" when no canonical ci.yml evidence exists and "unavailable" on GitHub Actions API failure or offline local state.',
       inputSchema: z.object({
         repository: z
           .string()

@@ -413,6 +413,35 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     ).toBe(true);
   });
 
+  it('checks open trackers before closed history and withholds green on incomplete scans', async () => {
+    const rows = Array.from({ length: 31 }, (_, index) => ({
+      ...issues[0],
+      number: index + 100,
+      state: 'closed' as const,
+      body: `<!-- plumb:episode/v1 {"episodeKey":"history-${index}"} -->`,
+    }));
+    // Untrusted rows count against the replay budget, but cannot prove recovery.
+    const saved = issues.splice(0);
+    issues.push(...rows.map(row => ({ ...row, author_association: 'NONE' })));
+    try {
+      const report = () => callToolJson<{
+        trunkHealth: string;
+        episodes: Array<{ issueNumber: number }>;
+        dataQuality: { issuesTruncated: boolean; healthVerifiedByCiYml: boolean };
+      }>(client, 'ci_guardian_status', { repository: REPO });
+      const partial = await report();
+      expect(partial.trunkHealth).toBe('unknown');
+      expect(partial.dataQuality.issuesTruncated).toBe(true);
+      expect(partial.dataQuality.healthVerifiedByCiYml).toBe(false);
+      issues.push(...saved);
+      const active = await report();
+      expect(active.trunkHealth).toBe('broken');
+      expect(active.episodes.map(ep => ep.issueNumber)).toEqual([77]);
+    } finally {
+      issues.splice(0, issues.length, ...saved);
+    }
+  });
+
   it('runs the full status -> claim -> conflict refusal -> release lifecycle and refuses unverified closure', async () => {
     const impostor = { ...issues[0], number: 78, author_association: 'NONE', title: 'impostor' };
     issues.unshift(impostor);
@@ -546,8 +575,16 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     }});
     expect(attempt.isError).toBe(true);
     expect(issues[0].state).toBe('open');
-    // Simulate a separate workflow closing the issue after verification.
+    // Manual closure of a proposed fix is not verification.
     issues[0].state = 'closed';
+    const manual = await callToolJson<{trunkHealth:string;episodes:unknown[]}>(client,'ci_guardian_status',{repository:REPO});
+    expect(manual.trunkHealth).not.toBe('green');
+    expect(manual.episodes).toHaveLength(1);
+    const actor = {user:{login:'github-actions[bot]', type:'Bot'}, author_association:'NONE'};
+    commentsByIssue.get(77)?.push({
+      ...actor, id: nextCommentId++, created_at: new Date().toISOString(),
+      body: `<!-- plumb:outcome/v1 ${JSON.stringify({episodeKey:incident.episodeKey,kind:'verified-green',summary:'Verified by workflow',recordedAt:new Date().toISOString()})} -->`,
+    });
     const finalStatus = await callToolJson<{trunkHealth:string;episodes:unknown[]}>(client,'ci_guardian_status',{repository:REPO});
     expect(finalStatus.trunkHealth).toBe('green');
     expect(finalStatus.episodes).toEqual([]);

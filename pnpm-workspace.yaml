@@ -1,4 +1,4 @@
 allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:
-  - '@kontourai/plumb@0.3.3'
+  - '@kontourai/plumb@0.3.4'

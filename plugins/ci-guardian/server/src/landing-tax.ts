@@ -155,11 +155,11 @@ export function computeLandingTaxReport(options: {
           turnLandingTaxPct: number;
         }
       | undefined;
-    if (receipt) {
+    if (receipt && receipt.buildTurns + receipt.postOpenTurns > 0) {
       usageReceiptsJoined += 1;
       const totalTurns = receipt.buildTurns + receipt.postOpenTurns;
       const turnLandingTaxPct =
-        totalTurns > 0 ? round1((receipt.postOpenTurns / totalTurns) * 100) : 0;
+        round1((receipt.postOpenTurns / totalTurns) * 100);
       turnTaxValues.push(turnLandingTaxPct);
       turnFields = {
         buildTurns: receipt.buildTurns,

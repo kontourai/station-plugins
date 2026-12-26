@@ -10,13 +10,13 @@ var __export = (target, all) => {
 import { homedir, hostname } from "node:os";
 import { join as join3 } from "node:path";
 
-// ../../node_modules/.pnpm/@kontourai+plumb@0.3.3/node_modules/@kontourai/plumb/dist/src/lease.js
+// ../../node_modules/.pnpm/@kontourai+plumb@0.3.4/node_modules/@kontourai/plumb/dist/src/lease.js
 import { setTimeout as delay } from "node:timers/promises";
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 
-// ../../node_modules/.pnpm/@kontourai+plumb@0.3.3/node_modules/@kontourai/plumb/dist/src/incident.js
+// ../../node_modules/.pnpm/@kontourai+plumb@0.3.4/node_modules/@kontourai/plumb/dist/src/incident.js
 var CI_INCIDENT_SCHEMA_VERSION = "ci-incident/v1";
 var MAX_LOG_TAIL_BYTES = 16384;
 var MAX_FAILED_JOBS = 20;
@@ -282,7 +282,7 @@ function extractCiIncidentFromText(text) {
   return null;
 }
 
-// ../../node_modules/.pnpm/@kontourai+plumb@0.3.3/node_modules/@kontourai/plumb/dist/src/lease.js
+// ../../node_modules/.pnpm/@kontourai+plumb@0.3.4/node_modules/@kontourai/plumb/dist/src/lease.js
 var DEFAULT_LEASE_TTL_SECONDS = 1800;
 var MAX_LEASE_TTL_SECONDS = 86400;
 var DEFAULT_GITHUB_INCIDENT_LABEL = "plumb:ci-incident";
@@ -881,12 +881,27 @@ function resolveMarkerTtlMs(leaseEvent) {
     return 1e3;
   return Math.min(rawDiff, MAX_LEASE_TTL_SECONDS * 1e3);
 }
-function replayIssueComments(comments, episodeKey, trustPolicy) {
+function canVerifyRecovery(comment, policy) {
+  return isTrustedGitHubActor(comment, {
+    ...policy,
+    trustedActors: policy.recoveryActors,
+    trustedAuthorAssociations: /* @__PURE__ */ new Set()
+  });
+}
+function singleEvent(body) {
+  if (!body)
+    return false;
+  const markers = body.match(/<!-- plumb:(?:lease|outcome)\/v1 /g);
+  return markers?.length === 1 && body.trimEnd().endsWith(MARKER_SUFFIX2);
+}
+function replayIssueComments(comments, episodeKey, trustPolicy, closed = false) {
   const sorted = comments.filter((comment) => comment && typeof comment.id === "number" && Number.isSafeInteger(comment.id) && isTrustedGitHubActor(comment, trustPolicy)).sort((a, b) => a.id - b.id);
   let currentLease;
   let latestOutcome;
   let lastAppliedCommentId;
   for (const comment of sorted) {
+    if (!singleEvent(comment.body))
+      continue;
     const serverCreatedMs = typeof comment.created_at === "string" ? Date.parse(comment.created_at) : Number.NaN;
     const leaseEvent = parseLeaseMarker(comment.body, episodeKey);
     if (leaseEvent) {
@@ -921,6 +936,8 @@ function replayIssueComments(comments, episodeKey, trustPolicy) {
     }
     const outcome = parseOutcomeMarker(comment.body, episodeKey);
     if (outcome) {
+      if (outcome.kind === "verified-green" && (!closed || !canVerifyRecovery(comment, trustPolicy)))
+        continue;
       latestOutcome = outcome;
       if (outcome.kind === "verified-green") {
         currentLease = void 0;
@@ -952,6 +969,7 @@ var GitHubIssueLeaseStore = class {
     this.apiBaseUrl = assertHttpUrl2(options.apiBaseUrl ?? "https://api.github.com", "apiBaseUrl").replace(/\/+$/, "");
     this.label = assertSingleLine(options.label ?? DEFAULT_GITHUB_INCIDENT_LABEL, "label", 100);
     this.trustPolicy = {
+      recoveryActors: normalizeTrustSet(options.recoveryActors ?? DEFAULT_TRUSTED_GITHUB_ACTORS, "recoveryActors", (value) => value.toLowerCase()),
       trustedActors: normalizeTrustSet(options.trustedActors ?? DEFAULT_TRUSTED_GITHUB_ACTORS, "trustedActors", (value) => value.toLowerCase()),
       trustedAuthorAssociations: normalizeTrustSet(options.trustedAuthorAssociations ?? DEFAULT_TRUSTED_GITHUB_AUTHOR_ASSOCIATIONS, "trustedAuthorAssociations", (value) => value.toUpperCase())
     };
@@ -1035,6 +1053,8 @@ var GitHubIssueLeaseStore = class {
     return all;
   }
   async postComment(issueNumber, body) {
+    if (!singleEvent(body))
+      throw new Error("Refusing an ambiguous GitHub incident comment");
     const url2 = `${this.apiBaseUrl}/repos/${this.repository}/issues/${issueNumber}/comments`;
     const { data } = await this.requestJson("POST", url2, `post comment on issue #${issueNumber}`, {
       body
@@ -1103,7 +1123,7 @@ var GitHubIssueLeaseStore = class {
     const closedIssue = matches[0];
     if (closedIssue) {
       const comments = await this.listComments(closedIssue.number);
-      const replayed = replayIssueComments(comments, episodeKey, this.trustPolicy);
+      const replayed = replayIssueComments(comments, episodeKey, this.trustPolicy, true);
       if (replayed.outcome?.kind === "verified-green") {
         return { issue: closedIssue, created: false, resolved: true };
       }
@@ -1271,12 +1291,12 @@ var GitHubIssueLeaseStore = class {
     if (!issue3)
       return deepFreeze2({ episodeKey, state: "unclaimed" });
     const comments = await this.listComments(issue3.number);
-    const state = replayIssueComments(comments, episodeKey, this.trustPolicy);
+    const state = replayIssueComments(comments, episodeKey, this.trustPolicy, issue3.state === "closed");
     const meta3 = {
       issueNumber: issue3.number,
       ...issue3.html_url ? { issueUrl: issue3.html_url } : {}
     };
-    if (state.outcome?.kind === "verified-green" || issue3.state === "closed" && state.outcome) {
+    if (state.outcome?.kind === "verified-green") {
       return deepFreeze2({
         episodeKey,
         state: "resolved",
@@ -1315,6 +1335,9 @@ var GitHubIssueLeaseStore = class {
       throw new Error(`Lease token mismatch while recording outcome for ${episodeKey}`);
     }
     const outcome = buildOutcome(request.outcome, now);
+    if (request.closeIssue && outcome.kind !== "verified-green") {
+      throw new Error("Only verified-green can close a GitHub incident");
+    }
     const markerPayload = {
       episodeKey,
       ...outcome
@@ -1331,7 +1354,10 @@ var GitHubIssueLeaseStore = class {
     lines.push("", formatScopedMarker(OUTCOME_MARKER_PREFIX, markerPayload));
     const posted = await this.postComment(issue3.number, lines.join("\n"));
     this.assertTrustedWrittenActor(posted, "incident outcome comment");
-    const shouldClose = request.closeIssue ?? outcome.kind === "verified-green";
+    if (outcome.kind === "verified-green" && !canVerifyRecovery(posted, this.trustPolicy)) {
+      throw new Error("GitHub comment author lacks recovery authority");
+    }
+    const shouldClose = outcome.kind === "verified-green" && request.closeIssue !== false;
     if (shouldClose && issue3.state !== "closed") {
       const url2 = `${this.apiBaseUrl}/repos/${this.repository}/issues/${issue3.number}`;
       await this.requestJson("PATCH", url2, `close issue #${issue3.number}`, {
@@ -29958,16 +29984,16 @@ var GuardianGitHubClient = class {
   async listEpisodes(options) {
     const repository = validateRepository(options.repository);
     const label = options.label?.trim() || DEFAULT_GITHUB_INCIDENT_LABEL;
-    const issueState = options.includeResolved ? "all" : "open";
     const warnings = [];
     const issues = [];
     let issuesTruncated = false;
     for (let page = 1; page <= MAX_ISSUE_PAGES2; page++) {
       const { data: pageRows, headers } = await this.getJsonWithMeta(
-        `/repos/${repository}/issues?state=${issueState}&labels=${encodeURIComponent(label)}&per_page=${ISSUES_PER_PAGE}&sort=updated&direction=desc&page=${page}`,
+        `/repos/${repository}/issues?state=all&labels=${encodeURIComponent(label)}&per_page=${ISSUES_PER_PAGE}&sort=updated&direction=desc&page=${page}`,
         `incident issues for ${repository} (page ${page})`
       );
-      if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+      if (!Array.isArray(pageRows)) throw new Error("Invalid incident issue listing");
+      if (pageRows.length === 0) break;
       issues.push(...pageRows);
       const hasNext = parseHasNextPage(headers, pageRows.length, ISSUES_PER_PAGE);
       if (!hasNext) break;
@@ -29981,12 +30007,19 @@ var GuardianGitHubClient = class {
     const store = this.token ? this.leaseStore(repository, label) : null;
     const seenKeys = /* @__PURE__ */ new Set();
     const episodes = [];
+    let remaining = 30;
+    issues.sort((a, b) => Number(a.state === "closed") - Number(b.state === "closed"));
     for (const issue3 of issues) {
       if (!issue3 || issue3.pull_request) continue;
       const incident = issue3.body ? extractCiIncidentFromText(issue3.body) : null;
       const episodeKey = incident?.episodeKey ?? extractEpisodeKeyFromBody(issue3.body);
       if (!episodeKey || seenKeys.has(episodeKey)) continue;
-      let statusState = issue3.state === "closed" ? "resolved" : "unclaimed";
+      if (remaining-- <= 0) {
+        warnings.push("Stopped after 30 incident checks. Older episodes remain unverified.");
+        issuesTruncated = true;
+        break;
+      }
+      let statusState = "unclaimed";
       let isMine = false;
       let lease = null;
       let outcome = null;
@@ -30005,8 +30038,11 @@ var GuardianGitHubClient = class {
         issueNumber = liveStatus.issueNumber ?? issue3.number;
         issueUrl = liveStatus.issueUrl ?? issue3.html_url;
       }
-      if (!options.includeResolved && statusState === "resolved") continue;
       seenKeys.add(episodeKey);
+      if (!options.includeResolved && statusState === "resolved") continue;
+      if (issue3.state === "closed" && statusState !== "resolved") {
+        warnings.push(`Closed issue #${issue3.number} lacks verified recovery. Review it before claiming.`);
+      }
       episodes.push({
         repository,
         episodeKey,
@@ -30026,7 +30062,7 @@ var GuardianGitHubClient = class {
       trunkHealth: issuesTruncated && health.trunkHealth === "green" ? "unknown" : health.trunkHealth,
       issuesTruncated,
       runsTruncated: health.runsTruncated,
-      healthVerifiedByCiYml: health.healthVerifiedByCiYml,
+      healthVerifiedByCiYml: !issuesTruncated && health.healthVerifiedByCiYml,
       warnings: [...warnings, ...health.warnings]
     };
   }
@@ -30327,10 +30363,10 @@ function computeLandingTaxReport(options) {
     const commitChurnPct = classifiedCommits > 0 ? round1(postOpenCommits / classifiedCommits * 100) : null;
     const receipt = findReceipt(pr, options.usageReceipts);
     let turnFields;
-    if (receipt) {
+    if (receipt && receipt.buildTurns + receipt.postOpenTurns > 0) {
       usageReceiptsJoined += 1;
       const totalTurns = receipt.buildTurns + receipt.postOpenTurns;
-      const turnLandingTaxPct = totalTurns > 0 ? round1(receipt.postOpenTurns / totalTurns * 100) : 0;
+      const turnLandingTaxPct = round1(receipt.postOpenTurns / totalTurns * 100);
       turnTaxValues.push(turnLandingTaxPct);
       turnFields = {
         buildTurns: receipt.buildTurns,
@@ -30516,7 +30552,7 @@ function createGuardianServer(deps) {
   server.registerTool(
     "ci_guardian_status",
     {
-      description: 'List open ci-incident/v1 episodes (default Plumb label "plumb:ci-incident"), active TTL-bounded claim leases, and main-branch trunk health verified strictly by canonical main push .github/workflows/ci.yml runs. Returns "unknown" when no canonical ci.yml evidence exists and "unavailable" on GitHub Actions API failure or offline local state.',
+      description: 'List unresolved ci-incident/v1 episodes (default Plumb label "plumb:ci-incident"), active TTL-bounded claim leases, and main-branch trunk health verified strictly by canonical main push .github/workflows/ci.yml runs. Returns "unknown" when no canonical ci.yml evidence exists and "unavailable" on GitHub Actions API failure or offline local state.',
       inputSchema: object2({
         repository: string4().optional().describe("Single repository in owner/repo format"),
         repositories: array2(string4()).max(10).optional().describe("Multiple repositories in owner/repo format"),

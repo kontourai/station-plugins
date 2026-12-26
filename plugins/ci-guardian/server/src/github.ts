@@ -234,7 +234,7 @@ export class GuardianGitHubClient {
   }): Promise<EpisodeListResult> {
     const repository = validateRepository(options.repository);
     const label = options.label?.trim() || DEFAULT_GITHUB_INCIDENT_LABEL;
-    const issueState = options.includeResolved ? 'all' : 'open';
+    // Manually closed proposals still need verifier evidence.
     const warnings: string[] = [];
 
     const issues: GitHubIssueRow[] = [];
@@ -243,10 +243,11 @@ export class GuardianGitHubClient {
       const { data: pageRows, headers } = await this.getJsonWithMeta<
         GitHubIssueRow[]
       >(
-        `/repos/${repository}/issues?state=${issueState}&labels=${encodeURIComponent(label)}&per_page=${ISSUES_PER_PAGE}&sort=updated&direction=desc&page=${page}`,
+        `/repos/${repository}/issues?state=all&labels=${encodeURIComponent(label)}&per_page=${ISSUES_PER_PAGE}&sort=updated&direction=desc&page=${page}`,
         `incident issues for ${repository} (page ${page})`,
       );
-      if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+      if (!Array.isArray(pageRows)) throw new Error('Invalid incident issue listing');
+      if (pageRows.length === 0) break;
       issues.push(...pageRows);
       const hasNext = parseHasNextPage(headers, pageRows.length, ISSUES_PER_PAGE);
       if (!hasNext) break;
@@ -262,6 +263,10 @@ export class GuardianGitHubClient {
 
     const seenKeys = new Set<string>();
     const episodes: EpisodeStatusView[] = [];
+    // Bound the number of lease replays (each can involve multiple pages).
+    // Check open issues first so old history cannot hide an active incident.
+    let remaining = 30;
+    issues.sort((a, b) => Number(a.state === 'closed') - Number(b.state === 'closed'));
     for (const issue of issues) {
       if (!issue || issue.pull_request) continue;
       const incident: CiIncident | null = issue.body
@@ -270,10 +275,13 @@ export class GuardianGitHubClient {
       const episodeKey =
         incident?.episodeKey ?? extractEpisodeKeyFromBody(issue.body);
       if (!episodeKey || seenKeys.has(episodeKey)) continue;
+      if (remaining-- <= 0) {
+        warnings.push('Stopped after 30 incident checks. Older episodes remain unverified.');
+        issuesTruncated = true;
+        break;
+      }
 
-
-      let statusState: EpisodeStatusView['state'] =
-        issue.state === 'closed' ? 'resolved' : 'unclaimed';
+      let statusState: EpisodeStatusView['state'] = 'unclaimed';
       let isMine = false;
       let lease: EpisodeStatusView['lease'] = null;
       let outcome: EpisodeStatusView['outcome'] = null;
@@ -295,9 +303,11 @@ export class GuardianGitHubClient {
         issueUrl = liveStatus.issueUrl ?? issue.html_url;
       }
 
-      if (!options.includeResolved && statusState === 'resolved') continue;
-
       seenKeys.add(episodeKey);
+      if (!options.includeResolved && statusState === 'resolved') continue;
+      if (issue.state === 'closed' && statusState !== 'resolved') {
+        warnings.push(`Closed issue #${issue.number} lacks verified recovery. Review it before claiming.`);
+      }
       episodes.push({
         repository,
         episodeKey,
@@ -318,7 +328,7 @@ export class GuardianGitHubClient {
       trunkHealth: issuesTruncated && health.trunkHealth === 'green' ? 'unknown' : health.trunkHealth,
       issuesTruncated,
       runsTruncated: health.runsTruncated,
-      healthVerifiedByCiYml: health.healthVerifiedByCiYml,
+      healthVerifiedByCiYml: !issuesTruncated && health.healthVerifiedByCiYml,
       warnings: [...warnings, ...health.warnings],
     };
   }

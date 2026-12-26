@@ -22,18 +22,21 @@ same protocol from a local Station workspace.
 
 ## MCP tools
 
-- `ci_guardian_status` (read-only, auto-approved): Lists open `ci-incident/v1`
+- `ci_guardian_status` (read-only, auto-approved): Lists unresolved `ci-incident/v1`
   episodes, active claim leases, and `main` trunk health via GitHub Issues using
   the Plumb canonical default label `plumb:ci-incident` (repositories such as
   Station that apply both `plumb:ci-incident` and `ci:red` match automatically).
   - **Fail-closed trunk health**: Only a completed, non-skipped canonical `main`
     push `.github/workflows/ci.yml` run for the current main SHA can prove `trunkHealth: "green"`.
     Missing `.github/workflows/ci.yml`, no completed non-skipped run, or only
-    unrelated checks report `"unknown"`. GitHub Actions API failures or offline
+    unrelated checks report `"unknown"`. GitHub Actions API failures or
     offline mode with no open local episodes report `"unavailable"`.
   - Recovery checks cover every job in `recoveryJobNames`, including failures
     from earlier runs. When `recoveryEvidenceIncomplete` is true, request
     operator review. The pane shows the outstanding checks and this warning.
+  - Reviews up to 30 episodes per repository, prioritizing open trackers.
+    Manual closure without verifier evidence stays visible. A truncated scan
+    cannot establish green.
   - Paginates incident issues and exposes `dataQuality` (`issuesTruncated`,
     `runsTruncated`, `healthVerifiedByCiYml`, `warnings`).
 - `ci_guardian_claim` (operator-approved): Claims a TTL-bounded lease on an open
@@ -47,11 +50,10 @@ same protocol from a local Station workspace.
   as coordination identifiers. Only the repository workflow can verify recovery.
 - `ci_guardian_landing_tax` (read-only, auto-approved): Measures **PR commit
   churn** (`metric: "commit-churn"`) — post-PR-open commits as a percentage of
-  classified PR commits, estimated main-branch merges, and before/after trend delta —
-  the estimate counts multi-parent commits whose subject names a merge of
-  `main` or `master` and can miss custom commit subjects —
-  plus an optional Station usage receipt join for build vs post-open **agent
-  turns**. This tool measures commit churn (and optional turn counts), **not**
+  classified PR commits. It also reports the change between earlier and
+  later PRs. The main-branch merge estimate counts multi-parent commits
+  whose subject names a merge of `main` or `master`. It can miss custom
+  subjects. Optional receipts count agent turns. Neither metric measures
   token spend. It paginates both pull requests and PR commits and surfaces
   missing or truncated data in `dataQuality` (`pullsScanTruncated`,
   `prsWithTruncatedCommits`, `prsWithMissingCommits`,
