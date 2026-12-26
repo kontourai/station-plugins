@@ -32,6 +32,9 @@ same protocol from a local Station workspace.
     unrelated checks report `"unknown"`. GitHub Actions API failures or offline
     local state mode (when `GITHUB_TOKEN` is unset and no local episodes are
     open) report `"unavailable"`.
+  - Recovery checks cover every job in `recoveryJobNames`, including failures
+    from earlier runs. When `recoveryEvidenceIncomplete` is true, request
+    operator review. The pane shows the outstanding checks and this warning.
   - Paginates incident issues and exposes `dataQuality` (`issuesTruncated`,
     `runsTruncated`, `healthVerifiedByCiYml`, `warnings`).
 - `ci_guardian_claim` (operator-approved): Claims a TTL-bounded lease on an open
@@ -40,7 +43,7 @@ same protocol from a local Station workspace.
   structured refusal data rather than `isError`.
 - `ci_guardian_release` (operator-approved): Releases a claimed lease and
   optionally records a structured outcome (`fixed`, `reverted` or `flake`).
-  A lease is required. Only the repository workflow can verify recovery.
+  A current lease token is required for an outcome. Only the repository workflow can verify recovery.
 - `ci_guardian_landing_tax` (read-only, auto-approved): Measures **PR commit
   churn** (`metric: "commit-churn"`) — post-PR-open commits as a percentage of
   classified PR commits, merge-main commit count, and before/after trend delta —

@@ -154,9 +154,9 @@
     {
       "id": "ci-guardian",
       "displayName": "CI Guardian",
-      "description": "Watch main-branch CI, claim a failing build so only one worker repairs it and see how much landing costs.",
-      "version": "1.0.0",
-      "source": "https://github.com/kontourai/station-plugins.git#ci-guardian-v1.0.0",
+      "description": "Watch main-branch CI, coordinate repair work with a time-limited lease and measure PR commit churn.",
+      "version": "1.0.1",
+      "source": "https://github.com/kontourai/station-plugins.git#ci-guardian-v1.0.1",
       "showcase": {
         "alt": "A red failing build card is claimed, repaired and turns into a green check on a trunk health board.",
         "steps": [

@@ -12,6 +12,8 @@ export interface CiIncidentView {
   readonly lastGreenSha: string | null;
   readonly runId: number;
   readonly runUrl: string;
+  readonly recoveryJobNames?: readonly string[];
+  readonly recoveryEvidenceIncomplete?: boolean;
   readonly failedJobs: readonly {
     readonly id: number;
     readonly name: string;

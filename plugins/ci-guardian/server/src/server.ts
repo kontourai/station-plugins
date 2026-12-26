@@ -22,7 +22,7 @@ import type {
   TrunkHealth,
 } from './types.js';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 export interface GuardianServerDeps {
   readonly dataDir: string;
@@ -360,7 +360,10 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
       const resolvedTtl = ttlSeconds ?? DEFAULT_LEASE_TTL_SECONDS;
 
       try {
-        const { store } = resolveStore(repository, label);
+        const { store, source } = resolveStore(repository, label);
+        if (source === 'github' && !(await store.status(episodeKey, deps.now())).issueNumber) {
+          throw new Error('A trusted GitHub tracking issue is required before claiming.');
+        }
         const claim = await store.claim({
           episodeKey,
           workerId: resolvedWorkerId,
@@ -474,6 +477,10 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
           | undefined;
 
         if (outcome) {
+          const current = await store.status(episodeKey, deps.now());
+          if (current.state !== 'claimed' || current.lease?.leaseToken !== token) {
+            throw new Error('Recording an outcome requires the active lease token.');
+          }
           const mapped = mapGuardianOutcome(outcome, summary);
           recordedOutcome = await store.recordOutcome({
             episodeKey,

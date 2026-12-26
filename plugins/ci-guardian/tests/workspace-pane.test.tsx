@@ -52,6 +52,8 @@ const SAMPLE_STATUS: GuardianStatusReport = {
         lastGreenSha: '111222333444555666777888999000aaabbbcccd',
         runId: 90421,
         runUrl: 'https://github.com/kontourai/demo-app/actions/runs/90421',
+        recoveryJobNames: ['unit-tests', 'browser'],
+        recoveryEvidenceIncomplete: true,
         failedJobs: [
           {
             id: 7001,
@@ -174,6 +176,8 @@ describe('CiGuardianWorkspace pane', () => {
     render(<CiGuardianWorkspace api={api} />);
 
     expect(await screen.findByText('Main: Broken')).toBeTruthy();
+    expect(screen.getByText(/Recovery requires unit-tests, browser/)).toBeTruthy();
+    expect(screen.getByText(/Recovery evidence is incomplete/)).toBeTruthy();
     expect(screen.getByText('unit-tests')).toBeTruthy();
     expect(screen.getByText('Run vitest')).toBeTruthy();
     expect(

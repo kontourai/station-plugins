@@ -184,7 +184,7 @@ export class GuardianGitHubClient {
     return {
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'station-ci-guardian/1.0.0',
+      'User-Agent': 'station-ci-guardian/1.0.1',
       ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
     };
   }
@@ -270,7 +270,7 @@ export class GuardianGitHubClient {
       const episodeKey =
         incident?.episodeKey ?? extractEpisodeKeyFromBody(issue.body);
       if (!episodeKey || seenKeys.has(episodeKey)) continue;
-      seenKeys.add(episodeKey);
+
 
       let statusState: EpisodeStatusView['state'] =
         issue.state === 'closed' ? 'resolved' : 'unclaimed';
@@ -281,6 +281,10 @@ export class GuardianGitHubClient {
 
       if (store) {
         const liveStatus = await store.status(episodeKey, this.now());
+        if (liveStatus.issueNumber !== issue.number) {
+          warnings.push(`Ignored issue #${issue.number} because it does not match the trusted tracker.`);
+          continue;
+        }
         statusState = liveStatus.state;
         lease = liveStatus.lease ?? null;
         outcome = liveStatus.outcome ?? null;
@@ -290,6 +294,7 @@ export class GuardianGitHubClient {
 
       if (!options.includeResolved && statusState === 'resolved') continue;
 
+      seenKeys.add(episodeKey);
       episodes.push({
         repository,
         episodeKey,

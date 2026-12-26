@@ -80,6 +80,8 @@ function buildTriagePrompt(episode: EpisodeStatusView): string {
       ? `Workflow: ${inc.workflowName} on ${inc.branch} (${shortSha(inc.headSha)}, last green ${shortSha(inc.lastGreenSha)}). Run: ${inc.runUrl}.`
       : 'Inspect ci_guardian_status for the full incident payload.',
     `Failed jobs: ${jobs}. Suspect commits: ${suspects}.`,
+    ...(inc?.recoveryJobNames?.length ? [`Recovery requires ${inc.recoveryJobNames.join(', ')}.`] : []),
+    ...(inc?.recoveryEvidenceIncomplete ? ['Recovery evidence is incomplete. Request operator review.'] : []),
     'Classify flake vs deterministic regression and recommend express fix-forward or clean revert.',
   ].join(' ');
 }
@@ -521,6 +523,12 @@ export function CiGuardianWorkspace({
                 )}
               </div>
 
+              {selected.incident?.recoveryEvidenceIncomplete && (
+                <p role="alert">Recovery evidence is incomplete. Request operator review.</p>
+              )}
+              {!!selected.incident?.recoveryJobNames?.length && (
+                <p>Recovery requires {selected.incident.recoveryJobNames.join(', ')}.</p>
+              )}
               {selected.incident && selected.incident.failedJobs.length > 0 && (
                 <div>
                   <h3>Failed jobs</h3>

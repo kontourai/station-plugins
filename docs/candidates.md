@@ -15,7 +15,7 @@
 | [Product Workshop](../plugins/product-workshop/) | Offer on demand | Optional focus choices turn a broad product question into a specific task, such as checking an interaction. |
 | [Engineering Toolkit](../plugins/matt-pocock-engineering/) | Offer on demand | Five guided starts use attributed Skills. The agent needs project and tracker access for consequential actions. Omit the unreferenced setup wizard. |
 | [Knowledge Library](../plugins/knowledge-library/) | Offer on demand | Filter real records in a Project and follow links in both directions, including incoming links from later decisions. |
-| [CI Guardian](../plugins/ci-guardian/) | Offer on demand | Watch `main` branch `ci-incident/v1` tracking issues, claim TTL-bounded worker leases via `@kontourai/plumb`, hand off triage or revert to the bundled agent, and measure PR Landing Tax %. |
+| [CI Guardian](../plugins/ci-guardian/) | Offer on demand | Watch `main` branch `ci-incident/v1` tracking issues, claim TTL-bounded worker leases via `@kontourai/plumb`, hand off triage or revert to the bundled agent, and measure PR commit churn. |
 | [Drops](https://github.com/kontourai/drops) | Link the upstream release | A person preparing for a timed sale can plan reminders and recognize a waiting room. The maintainer already ships a tool server, pane and tests. Keep one release history. |
 
 See [installation and workflow checks](verification.md) for the tested versions and limits.

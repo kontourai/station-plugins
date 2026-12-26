@@ -20,6 +20,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 const PLUGIN_DIR = resolve(import.meta.dirname, '..');
 const SERVER_BUNDLE = join(PLUGIN_DIR, 'server', 'ci-guardian-mcp.mjs');
 
+const trustedActor = { user: { login: 'maintainer' }, author_association: 'MEMBER' };
+
 interface MockIssue {
   number: number;
   title: string;
@@ -30,6 +32,7 @@ interface MockIssue {
 }
 
 interface MockComment {
+  created_at: string;
   id: number;
   body: string;
 }
@@ -94,6 +97,8 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     runId: 90421,
     runAttempt: 1,
     runUrl: `https://github.com/${REPO}/actions/runs/90421`,
+    recoveryEvidenceIncomplete: true,
+    recoveryJobNames: ['unit-tests', 'browser'],
     failedJobs: [
       {
         id: 7001,
@@ -121,6 +126,7 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
 
   const issues: MockIssue[] = [
     {
+      ...trustedActor,
       number: 77,
       title: `CI Incident: ${incident.workflowName} (${incident.branch})`,
       state: 'open',
@@ -268,6 +274,8 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
             body: string;
           };
           const created: MockComment = {
+            ...trustedActor,
+            created_at: new Date().toISOString(),
             id: nextCommentId++,
             body: payload.body,
           };
@@ -282,11 +290,15 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
       const singleIssueMatch = pathname.match(
         new RegExp(`^/repos/${REPO}/issues/(\\d+)$`),
       );
-      if (singleIssueMatch && req.method === 'PATCH') {
+      if (singleIssueMatch && (req.method === 'GET' || req.method === 'PATCH')) {
         const issueNumber = Number(singleIssueMatch[1]);
         const target = issues.find((i) => i.number === issueNumber);
         if (!target) {
           sendJson(res, 404, { message: 'Not Found' });
+          return;
+        }
+        if (req.method === 'GET') {
+          sendJson(res, 200, target);
           return;
         }
         const patch = JSON.parse(await readRequestBody(req)) as {
@@ -402,6 +414,8 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
   });
 
   it('runs the full status -> claim -> conflict refusal -> release lifecycle and refuses unverified closure', async () => {
+    const impostor = { ...issues[0], number: 78, author_association: 'NONE', title: 'impostor' };
+    issues.unshift(impostor);
     const initial = await callToolJson<{
       source: string;
       trunkHealth: string;
@@ -414,6 +428,11 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
       }>;
     }>(client, 'ci_guardian_status', { repository: REPO });
 
+    issues.shift();
+    expect(initial.episodes[0]).toMatchObject({
+      issueTitle: issues[0].title,
+      incident: { recoveryEvidenceIncomplete: true, recoveryJobNames: ['unit-tests', 'browser'] },
+    });
     expect(initial.source).toBe('github');
     expect(initial.trunkHealth).toBe('broken');
     expect(initial.episodes).toHaveLength(1);
@@ -498,6 +517,12 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
       repository: REPO, episodeKey: incident.episodeKey, outcome: 'fixed'
     });
     expect(noLease.reason).toBe('missing-lease-token');
+    const count = commentsByIssue.get(77)?.length;
+    const stale = await callToolJson<{ refused: boolean }>(client, 'ci_guardian_release', {
+      repository: REPO, episodeKey: incident.episodeKey, outcome: 'fixed', leaseToken: claimed.lease.leaseToken,
+    });
+    expect(stale.refused).toBe(true);
+    expect(commentsByIssue.get(77)?.length).toBe(count);
     const attempt = await client.callTool({ name:'ci_guardian_release', arguments:{
       repository: REPO, episodeKey: incident.episodeKey, outcome:'verified-green',leaseToken:'unverified',
     }});
