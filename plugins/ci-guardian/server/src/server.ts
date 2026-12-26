@@ -24,7 +24,7 @@ import type {
   TrunkHealth,
 } from './types.js';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.1.0';
 
 export interface GuardianServerDeps {
   readonly dataDir: string;
@@ -167,6 +167,9 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
           .describe(
             `GitHub tracking issue label (default Plumb canonical label "${DEFAULT_GITHUB_INCIDENT_LABEL}")`,
           ),
+        includeMainRun: z.boolean().optional().describe(
+          'Include current main push ci.yml jobs for a single repository',
+        ),
         includeResolved: z
           .boolean()
           .optional()
@@ -174,7 +177,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
       }),
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async ({ repository, repositories, label, includeResolved }) => {
+    async ({ repository, repositories, label, includeResolved, includeMainRun }) => {
       const requested = [
         ...(repository ? [repository] : []),
         ...(repositories ?? []),
@@ -250,7 +253,22 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
           });
         }
 
+        let mainRun: GuardianStatusReport['mainRun'];
+        if (includeMainRun && normalizedRepos.length === 1) {
+          try {
+            mainRun = await github.mainRun(normalizedRepos[0]);
+            if (!mainRun) warnings.push('No canonical push run matched the current main commit.');
+          } catch {
+            warnings.push('Could not retrieve the current main job graph.');
+          }
+          if (mainRun?.incomplete) warnings.push('Only partial job data is available for this attempt.');
+          if (healthLevels[0] === 'green' && mainRun?.state !== 'success') {
+            healthLevels[0] = 'unknown';
+            healthVerifiedByCiYml = false;
+          }
+        }
         const report: GuardianStatusReport = {
+          ...(mainRun ? { mainRun } : {}),
           source: 'github',
           repositories: normalizedRepos,
           trunkHealth: combineTrunkHealth(healthLevels),

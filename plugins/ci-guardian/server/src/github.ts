@@ -8,7 +8,7 @@ import {
 } from '@kontourai/plumb/lease';
 import type { PullRequestSample } from './landing-tax.js';
 import { validateRepository } from './store.js';
-import { publicLease, type EpisodeStatusView, type TrunkHealth } from './types.js';
+import { publicLease, type EpisodeStatusView, type MainRun, type TrunkHealth } from './types.js';
 
 const MAX_API_JSON_BYTES = 4 * 1024 * 1024;
 const EPISODE_MARKER_PREFIX = '<!-- plumb:episode/v1 ';
@@ -68,6 +68,8 @@ interface GitHubPrCommitRow {
 }
 
 interface GitHubWorkflowRunRow {
+  readonly id?: number;
+  readonly run_attempt?: number;
   readonly head_sha?: string;
   readonly conclusion?: string | null;
   readonly status?: string | null;
@@ -184,7 +186,7 @@ export class GuardianGitHubClient {
     return {
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'station-ci-guardian/1.0.1',
+      'User-Agent': 'station-ci-guardian/1.1.0',
       ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
     };
   }
@@ -224,6 +226,48 @@ export class GuardianGitHubClient {
       fetch: this.fetchImpl,
       now: this.now,
     });
+  }
+
+  // Display evidence only. Never use a partial job list to close an episode.
+  async mainRun(repository: string): Promise<MainRun | undefined> {
+    const root = `/repos/${validateRepository(repository)}`;
+    const { data: tip } = await this.getJsonWithMeta<{ sha: string }>(
+      `${root}/commits/main`, 'main tip',
+    );
+    if (!/^[a-f0-9]{40}$/i.test(tip.sha)) return;
+    const { data } = await this.getJsonWithMeta<GitHubWorkflowRunsResponse>(
+      `${root}/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${tip.sha}&per_page=1`,
+      'main CI run',
+    );
+    const run = data.workflow_runs?.[0];
+    if (!run || run.head_sha !== tip.sha || run.event !== 'push' ||
+        run.head_branch !== 'main' || run.path !== CANONICAL_CI_WORKFLOW_PATH ||
+        !run.id || !Number.isSafeInteger(run.id) || !run.run_attempt ||
+        !Number.isSafeInteger(run.run_attempt)) return;
+
+    type Job = {
+      id: number; run_id: number; run_attempt: number; head_sha: string;
+      name: string; status: string; conclusion: string | null;
+      steps?: { name: string; status: string; conclusion: string | null }[];
+    };
+    const { data: page, headers } = await this.getJsonWithMeta<{ jobs: Job[]; total_count: number }>(
+      `${root}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
+      'main CI jobs',
+    );
+    const jobs = page.jobs.filter(job => job.run_id === run.id &&
+      job.run_attempt === run.run_attempt && job.head_sha === tip.sha &&
+      Number.isSafeInteger(job.id) && typeof job.name === 'string');
+    return {
+      repository, sha: tip.sha, id: run.id, attempt: run.run_attempt,
+      state: run.conclusion ?? run.status ?? 'unknown',
+      incomplete: !jobs.length || jobs.length !== page.total_count ||
+        jobs.length !== page.jobs.length || parseHasNextPage(headers, page.jobs.length, 100),
+      jobs: jobs.map(job => ({
+        id: job.id, name: job.name, state: job.conclusion ?? job.status ?? 'unknown',
+        steps: (job.steps ?? []).slice(0, 50).map(step =>
+          `${step.name} · ${step.conclusion ?? step.status ?? 'unknown'}`),
+      })),
+    };
   }
 
   async listEpisodes(options: {

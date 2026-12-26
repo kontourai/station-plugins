@@ -124,6 +124,7 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
   let client: Client;
   let nextCommentId = 100;
   let issueCreationAttempts = 0;
+  let jobResponse = 'ok';
 
   const issues: MockIssue[] = [
     {
@@ -317,6 +318,15 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
         return;
       }
 
+      if (pathname === `/repos/${REPO}/actions/runs/812/attempts/2/jobs`) {
+        if (jobResponse === 'unavailable') return sendJson(res, 503, {});
+        const job = { id: 991, run_id: 812, run_attempt: 2, head_sha: 'a'.repeat(40),
+          name: 'statics', status: 'completed', conclusion: 'skipped' };
+        return sendJson(res, 200, { total_count: 3, jobs: [
+          job, { ...job, id: 992, run_attempt: 1, conclusion: 'success' },
+          { ...job, id: 993, head_sha: 'b'.repeat(40), conclusion: 'success' },
+        ] });
+      }
       if (pathname === `/repos/${REPO}/commits/main`) {
         sendJson(res, 200, { sha: 'a'.repeat(40) });
         return;
@@ -329,7 +339,8 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
           workflow_runs: [
             {
               status: 'completed',
-              head_sha: 'a'.repeat(40),
+              id: 812, run_attempt: 2,
+              head_sha: jobResponse === 'stale' && searchParams.has('head_sha') ? 'b'.repeat(40) : 'a'.repeat(40),
               conclusion: 'success',
               event: 'push',
               head_branch: 'main',
@@ -417,6 +428,34 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
       tools.find((t) => t.name === 'ci_guardian_landing_tax')?.annotations
         ?.readOnlyHint,
     ).toBe(true);
+  });
+
+  it('bounds graph evidence to the current main push and attempt and preserves incidents on jobs API failure', async () => {
+    const load = () => callToolJson(client, 'ci_guardian_status', { repository: REPO, includeMainRun: true });
+    const report = await load();
+    expect(report.mainRun).toEqual({
+      repository: REPO, id: 812, attempt: 2, sha: 'a'.repeat(40), state: 'success', incomplete: true,
+      jobs: [{ id: 991, name: 'statics', state: 'skipped', steps: [] }],
+    });
+    try {
+      jobResponse = 'stale';
+      const saved = issues.splice(0);
+      try {
+        const stale = await load();
+        expect(stale.mainRun).toBeUndefined();
+        expect(stale.trunkHealth).toBe('unknown');
+        expect(stale.dataQuality).toMatchObject({ healthVerifiedByCiYml: false });
+      } finally {
+        issues.push(...saved);
+      }
+      jobResponse = 'unavailable';
+      const unavailable = await load();
+      expect(unavailable.mainRun).toBeUndefined();
+      expect(unavailable.notice).toMatch(/job graph/);
+      expect(unavailable.episodes).toHaveLength(1);
+    } finally {
+      jobResponse = 'ok';
+    }
   });
 
   it('checks open trackers before closed history and withholds green on incomplete scans', async () => {
