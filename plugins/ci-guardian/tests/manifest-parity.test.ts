@@ -26,7 +26,7 @@ describe('plugins/ci-guardian manifest, hash, and packaging parity', () => {
     );
     expect(reports).toEqual([]);
     expect(parsed?.manifest.name).toBe('ci-guardian');
-    expect(parsed?.manifest.version).toBe('1.0.0');
+    expect(parsed?.manifest.version).toBe('1.0.1');
     expect(parsed?.stationExtension?.entrypoint).toBe('./src/index.tsx');
     expect(parsed?.stationExtension?.permissions).toEqual([
       'navigation.dock',

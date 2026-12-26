@@ -8,14 +8,15 @@ var __export = (target, all) => {
 
 // server/src/server.ts
 import { homedir, hostname } from "node:os";
-import { join as join2 } from "node:path";
+import { join as join3 } from "node:path";
 
-// ../../node_modules/.pnpm/@kontourai+plumb@0.3.0/node_modules/@kontourai/plumb/dist/src/lease.js
+// ../../node_modules/.pnpm/@kontourai+plumb@0.3.5/node_modules/@kontourai/plumb/dist/src/lease.js
+import { setTimeout as delay } from "node:timers/promises";
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 
-// ../../node_modules/.pnpm/@kontourai+plumb@0.3.0/node_modules/@kontourai/plumb/dist/src/incident.js
+// ../../node_modules/.pnpm/@kontourai+plumb@0.3.5/node_modules/@kontourai/plumb/dist/src/incident.js
 var CI_INCIDENT_SCHEMA_VERSION = "ci-incident/v1";
 var MAX_LOG_TAIL_BYTES = 16384;
 var MAX_FAILED_JOBS = 20;
@@ -28,6 +29,7 @@ var MAX_PATH_TEXT = 512;
 var MAX_URL_TEXT = 1024;
 var MAX_API_JSON_BYTES = 4 * 1024 * 1024;
 var MAX_LOG_DOWNLOAD_BYTES = 16 * 1024 * 1024;
+var MAX_LOG_ANALYSIS_WINDOW_BYTES = 512 * 1024;
 var MAX_MARKER_SCAN_OCCURRENCES = 16;
 var REPO_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 var SHA_PATTERN = /^[0-9a-fA-F]{7,64}$/;
@@ -173,6 +175,12 @@ function validateAndBuildIncident(candidate, options) {
     }
     return { sha, subject };
   });
+  let recoveryJobNames;
+  if (candidate.recoveryJobNames !== void 0) {
+    if (!Array.isArray(candidate.recoveryJobNames) || candidate.recoveryJobNames.length > 100)
+      throw new Error("Invalid recovery job list");
+    recoveryJobNames = candidate.recoveryJobNames.map((name) => assertSingleLineText(name, "recoveryJobNames", MAX_SHORT_TEXT));
+  }
   const incident = {
     schemaVersion: CI_INCIDENT_SCHEMA_VERSION,
     id,
@@ -186,6 +194,8 @@ function validateAndBuildIncident(candidate, options) {
     runId,
     runAttempt,
     runUrl,
+    ...recoveryJobNames ? { recoveryJobNames } : {},
+    ...candidate.recoveryEvidenceIncomplete ? { recoveryEvidenceIncomplete: true } : {},
     failedJobs,
     suspectCommits,
     createdAt
@@ -272,15 +282,24 @@ function extractCiIncidentFromText(text) {
   return null;
 }
 
-// ../../node_modules/.pnpm/@kontourai+plumb@0.3.0/node_modules/@kontourai/plumb/dist/src/lease.js
+// ../../node_modules/.pnpm/@kontourai+plumb@0.3.5/node_modules/@kontourai/plumb/dist/src/lease.js
 var DEFAULT_LEASE_TTL_SECONDS = 1800;
 var MAX_LEASE_TTL_SECONDS = 86400;
 var DEFAULT_GITHUB_INCIDENT_LABEL = "plumb:ci-incident";
+var DEFAULT_TRUSTED_GITHUB_AUTHOR_ASSOCIATIONS = Object.freeze([
+  "OWNER",
+  "MEMBER",
+  "COLLABORATOR"
+]);
+var DEFAULT_TRUSTED_GITHUB_ACTORS = Object.freeze([
+  "github-actions[bot]"
+]);
 var MAX_SHORT_TEXT2 = 256;
 var MAX_SUMMARY_BYTES = 4096;
 var MAX_COMMENT_MARKER_BYTES = 8192;
 var MAX_API_JSON_BYTES2 = 4 * 1024 * 1024;
 var MAX_COMMENT_PAGES = 10;
+var MAX_ISSUE_PAGES = 10;
 var MUTEX_STALE_MS = 3e4;
 var MUTEX_RETRY_ATTEMPTS = 25;
 var REPO_PATTERN2 = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
@@ -712,15 +731,58 @@ function renderTrackingIssueBody(episodeKey, incident) {
     formatCiIncidentMarker(incident)
   ].join("\n");
 }
-function parseNextLink(linkHeader) {
+function parseNextLink(linkHeader, apiBaseUrl, currentUrl) {
   if (!linkHeader)
     return null;
+  const baseOrigin = new URL(apiBaseUrl).origin;
   for (const part of linkHeader.split(",")) {
     const match = /<([^>]+)>;\s*rel="next"/.exec(part);
-    if (match?.[1])
-      return match[1];
+    if (!match?.[1])
+      continue;
+    let nextUrl;
+    try {
+      nextUrl = new URL(match[1], currentUrl);
+    } catch {
+      throw new Error("GitHub API returned malformed pagination Link header");
+    }
+    if (nextUrl.protocol !== "https:" && nextUrl.protocol !== "http:" || nextUrl.origin !== baseOrigin) {
+      throw new Error("GitHub API returned cross-origin pagination Link header");
+    }
+    return nextUrl.toString();
   }
   return null;
+}
+function normalizeTrustSet(values, field, normalize) {
+  if (!Array.isArray(values)) {
+    throw new Error(`${field} must be an array of strings`);
+  }
+  const set = /* @__PURE__ */ new Set();
+  for (let i = 0; i < values.length; i += 1) {
+    set.add(normalize(assertSingleLine(values[i], `${field}[${i}]`, 100)));
+  }
+  return set;
+}
+function isTrustedGitHubActor(item, policy) {
+  const login = typeof item.user?.login === "string" ? item.user.login.trim().toLowerCase() : "";
+  if (!login)
+    return false;
+  const userType = typeof item.user?.type === "string" ? item.user.type : "";
+  const association = typeof item.author_association === "string" ? item.author_association.trim().toUpperCase() : "";
+  const appSlug = typeof item.performed_via_github_app?.slug === "string" ? item.performed_via_github_app.slug.trim().toLowerCase() : "";
+  if (policy.trustedActors.has(login)) {
+    if (login.endsWith("[bot]")) {
+      if (userType !== "Bot")
+        return false;
+      if (appSlug && login === "github-actions[bot]" && appSlug !== "github-actions") {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (association && policy.trustedAuthorAssociations.has(association)) {
+    return true;
+  }
+  return false;
 }
 async function readBoundedJson(response, label) {
   if (response.body && typeof response.body.getReader === "function") {
@@ -780,10 +842,12 @@ function parseLeaseMarker(body, expectedEpisodeKey) {
       leaseToken: raw.leaseToken ?? ""
     });
     const eventAt = typeof raw.eventAt === "string" && Number.isFinite(Date.parse(raw.eventAt)) ? new Date(Date.parse(raw.eventAt)).toISOString() : lease.claimedAt;
+    const ttlSeconds = typeof raw.ttlSeconds === "number" && Number.isSafeInteger(raw.ttlSeconds) && raw.ttlSeconds >= 1 && raw.ttlSeconds <= MAX_LEASE_TTL_SECONDS ? raw.ttlSeconds : void 0;
     return {
       action: raw.action,
       ...lease,
       eventAt,
+      ...ttlSeconds !== void 0 ? { ttlSeconds } : {},
       ...typeof raw.reason === "string" ? { reason: raw.reason.slice(0, MAX_SHORT_TEXT2) } : {}
     };
   } catch {
@@ -807,40 +871,81 @@ function parseOutcomeMarker(body, expectedEpisodeKey) {
     return null;
   }
 }
-function replayIssueComments(comments, episodeKey) {
-  const sorted = [...comments].sort((a, b) => a.id - b.id);
+function resolveMarkerTtlMs(leaseEvent) {
+  if (typeof leaseEvent.ttlSeconds === "number" && Number.isSafeInteger(leaseEvent.ttlSeconds) && leaseEvent.ttlSeconds >= 1 && leaseEvent.ttlSeconds <= MAX_LEASE_TTL_SECONDS) {
+    return leaseEvent.ttlSeconds * 1e3;
+  }
+  const baseMs = leaseEvent.action === "heartbeat" ? Date.parse(leaseEvent.eventAt) : Date.parse(leaseEvent.claimedAt);
+  const rawDiff = Date.parse(leaseEvent.expiresAt) - baseMs;
+  if (!Number.isFinite(rawDiff) || rawDiff < 1e3)
+    return 1e3;
+  return Math.min(rawDiff, MAX_LEASE_TTL_SECONDS * 1e3);
+}
+function canVerifyRecovery(comment, policy) {
+  return isTrustedGitHubActor(comment, {
+    ...policy,
+    trustedActors: policy.recoveryActors,
+    trustedAuthorAssociations: /* @__PURE__ */ new Set()
+  });
+}
+function singleEvent(body) {
+  if (!body)
+    return false;
+  const markers = body.match(/<!-- plumb:(?:lease|outcome)\/v1 /g);
+  return markers?.length === 1 && body.trimEnd().endsWith(MARKER_SUFFIX2);
+}
+function replayIssueComments(comments, episodeKey, trustPolicy, closed = false) {
+  const sorted = comments.filter((comment) => comment && typeof comment.id === "number" && Number.isSafeInteger(comment.id) && isTrustedGitHubActor(comment, trustPolicy)).sort((a, b) => a.id - b.id);
   let currentLease;
   let latestOutcome;
+  let lastAppliedCommentId;
   for (const comment of sorted) {
+    if (!singleEvent(comment.body))
+      continue;
+    const serverCreatedMs = typeof comment.created_at === "string" ? Date.parse(comment.created_at) : Number.NaN;
     const leaseEvent = parseLeaseMarker(comment.body, episodeKey);
     if (leaseEvent) {
-      const eventMs = Date.parse(leaseEvent.eventAt);
-      if (leaseEvent.action === "claim") {
-        if (!currentLease || Date.parse(currentLease.expiresAt) <= eventMs) {
-          currentLease = buildLease(leaseEvent);
-        }
-      } else if (leaseEvent.action === "heartbeat") {
-        if (currentLease && currentLease.leaseToken === leaseEvent.leaseToken && Date.parse(currentLease.expiresAt) > eventMs) {
-          currentLease = buildLease({
-            ...currentLease,
-            expiresAt: leaseEvent.expiresAt
-          });
-        }
-      } else if (leaseEvent.action === "release") {
-        if (currentLease && currentLease.leaseToken === leaseEvent.leaseToken) {
-          currentLease = void 0;
+      const eventMs = Number.isFinite(serverCreatedMs) ? serverCreatedMs : Date.parse(leaseEvent.eventAt);
+      if (Number.isFinite(eventMs)) {
+        if (leaseEvent.action === "claim") {
+          if (!currentLease || Date.parse(currentLease.expiresAt) <= eventMs) {
+            const ttlMs = resolveMarkerTtlMs(leaseEvent);
+            currentLease = buildLease({
+              ...leaseEvent,
+              claimedAt: new Date(eventMs).toISOString(),
+              expiresAt: new Date(eventMs + ttlMs).toISOString()
+            });
+            lastAppliedCommentId = comment.id;
+          }
+        } else if (leaseEvent.action === "heartbeat") {
+          if (currentLease && currentLease.leaseToken === leaseEvent.leaseToken && Date.parse(currentLease.expiresAt) > eventMs) {
+            const ttlMs = resolveMarkerTtlMs(leaseEvent);
+            currentLease = buildLease({
+              ...currentLease,
+              expiresAt: new Date(eventMs + ttlMs).toISOString()
+            });
+            lastAppliedCommentId = comment.id;
+          }
+        } else if (leaseEvent.action === "release") {
+          if (currentLease && currentLease.leaseToken === leaseEvent.leaseToken) {
+            currentLease = void 0;
+            lastAppliedCommentId = comment.id;
+          }
         }
       }
     }
     const outcome = parseOutcomeMarker(comment.body, episodeKey);
     if (outcome) {
+      if (outcome.kind === "verified-green" && (!closed || !canVerifyRecovery(comment, trustPolicy)))
+        continue;
       latestOutcome = outcome;
       if (outcome.kind === "verified-green") {
         currentLease = void 0;
+        lastAppliedCommentId = comment.id;
       }
     }
   }
-  return { lease: currentLease, outcome: latestOutcome };
+  return { lease: currentLease, outcome: latestOutcome, lastAppliedCommentId };
 }
 var GitHubIssueLeaseStore = class {
   repository;
@@ -848,6 +953,7 @@ var GitHubIssueLeaseStore = class {
   fetchImpl;
   apiBaseUrl;
   label;
+  trustPolicy;
   nowFn;
   generateToken;
   constructor(options) {
@@ -862,8 +968,20 @@ var GitHubIssueLeaseStore = class {
     }
     this.apiBaseUrl = assertHttpUrl2(options.apiBaseUrl ?? "https://api.github.com", "apiBaseUrl").replace(/\/+$/, "");
     this.label = assertSingleLine(options.label ?? DEFAULT_GITHUB_INCIDENT_LABEL, "label", 100);
+    this.trustPolicy = {
+      recoveryActors: normalizeTrustSet(options.recoveryActors ?? DEFAULT_TRUSTED_GITHUB_ACTORS, "recoveryActors", (value) => value.toLowerCase()),
+      trustedActors: normalizeTrustSet(options.trustedActors ?? DEFAULT_TRUSTED_GITHUB_ACTORS, "trustedActors", (value) => value.toLowerCase()),
+      trustedAuthorAssociations: normalizeTrustSet(options.trustedAuthorAssociations ?? DEFAULT_TRUSTED_GITHUB_AUTHOR_ASSOCIATIONS, "trustedAuthorAssociations", (value) => value.toUpperCase())
+    };
     this.nowFn = options.now ?? (() => /* @__PURE__ */ new Date());
     this.generateToken = options.generateToken ?? defaultGenerateToken;
+  }
+  assertTrustedWrittenActor(item, label) {
+    if (isTrustedGitHubActor(item, this.trustPolicy))
+      return;
+    const login = item.user?.login ?? "<unknown>";
+    const association = item.author_association ?? "<none>";
+    throw new Error(`GitHub actor "${login}" (author_association: ${association}) for ${label} is not trusted; configure trustedActors or use a maintainer or github-actions token`);
   }
   headers() {
     return {
@@ -889,62 +1007,132 @@ var GitHubIssueLeaseStore = class {
     return { data, headers: response.headers };
   }
   async findTrackingIssues(episodeKey) {
-    const url2 = `${this.apiBaseUrl}/repos/${this.repository}/issues?state=all&labels=${encodeURIComponent(this.label)}&per_page=100&sort=updated&direction=desc`;
-    const { data } = await this.requestJson("GET", url2, "list incident issues");
-    const matching = (Array.isArray(data) ? data : []).filter((issue3) => {
-      if (!issue3 || issue3.pull_request)
-        return false;
-      return extractEpisodeKeyFromIssueBody(issue3.body) === episodeKey;
-    });
-    matching.sort((a, b) => {
-      if (a.state !== b.state)
-        return a.state === "open" ? -1 : 1;
-      return a.number - b.number;
-    });
+    const matching = [];
+    let nextUrl = `${this.apiBaseUrl}/repos/${this.repository}/issues?state=all&labels=${encodeURIComponent(this.label)}&per_page=100&sort=updated&direction=desc`;
+    for (let page = 0; page < MAX_ISSUE_PAGES && nextUrl; page += 1) {
+      const currentUrl = nextUrl;
+      const { data, headers } = await this.requestJson("GET", currentUrl, "list incident issues");
+      if (Array.isArray(data)) {
+        for (const issue3 of data) {
+          if (!issue3 || issue3.pull_request)
+            continue;
+          if (!isTrustedGitHubActor(issue3, this.trustPolicy))
+            continue;
+          if (extractEpisodeKeyFromIssueBody(issue3.body) === episodeKey) {
+            matching.push(issue3);
+          }
+        }
+      }
+      nextUrl = parseNextLink(headers.get("link"), this.apiBaseUrl, currentUrl);
+    }
+    if (nextUrl)
+      throw new Error("Refusing to select a tracking issue from truncated history");
+    if (matching.filter((issue3) => issue3.state === "open").length > 1) {
+      throw new Error("Multiple open tracking issues for this episode. Reconcile duplicates before claiming.");
+    }
+    if (matching.length > 1) {
+      throw new Error("Multiple tracking issues for this episode. Reconcile the original evidence and leases first.");
+    }
     return matching;
   }
   async listComments(issueNumber) {
     const all = [];
     let nextUrl = `${this.apiBaseUrl}/repos/${this.repository}/issues/${issueNumber}/comments?per_page=100`;
     for (let page = 0; page < MAX_COMMENT_PAGES && nextUrl; page += 1) {
-      const { data, headers } = await this.requestJson("GET", nextUrl, `issue #${issueNumber} comments`);
+      const currentUrl = nextUrl;
+      const { data, headers } = await this.requestJson("GET", currentUrl, `issue #${issueNumber} comments`);
       if (Array.isArray(data))
         all.push(...data);
-      nextUrl = parseNextLink(headers.get("link"));
+      nextUrl = parseNextLink(headers.get("link"), this.apiBaseUrl, currentUrl);
+    }
+    if (nextUrl) {
+      throw new Error(`Issue #${issueNumber} exceeded maximum supported comment history (${MAX_COMMENT_PAGES} pages); refusing to compute lease state from truncated comments`);
     }
     return all;
   }
   async postComment(issueNumber, body) {
+    if (!singleEvent(body))
+      throw new Error("Refusing an ambiguous GitHub incident comment");
     const url2 = `${this.apiBaseUrl}/repos/${this.repository}/issues/${issueNumber}/comments`;
     const { data } = await this.requestJson("POST", url2, `post comment on issue #${issueNumber}`, {
       body
     });
     return data;
   }
-  async ensureTrackingIssue(episodeKey, incident) {
+  async readOpenIssue(number5, episodeKey) {
+    const url2 = `${this.apiBaseUrl}/repos/${this.repository}/issues/${number5}`;
+    const { data } = await this.requestJson("GET", url2, `read issue #${number5}`);
+    if (data.number !== number5 || data.state !== "open" || data.pull_request || !isTrustedGitHubActor(data, this.trustPolicy) || extractEpisodeKeyFromIssueBody(data.body) !== episodeKey) {
+      throw new Error("Cannot confirm open tracking issue identity");
+    }
+    return data;
+  }
+  async ensureTrackingIssue(episodeKey, incident, expectedIssueNumber) {
     const matches = await this.findTrackingIssues(episodeKey);
     const openIssue = matches.find((issue3) => issue3.state === "open");
+    if (expectedIssueNumber !== void 0 && matches[0]?.number !== expectedIssueNumber) {
+      throw new Error("Cannot confirm the expected tracking issue. Refresh status before claiming.");
+    }
     if (openIssue) {
+      if (!incident && expectedIssueNumber !== void 0) {
+        const current = await this.readOpenIssue(openIssue.number, episodeKey);
+        return { issue: current, created: false, resolved: false };
+      }
       if (incident) {
-        const existing = extractCiIncidentFromText(openIssue.body ?? "");
-        const needsUpdate = !existing || existing.runId !== incident.runId || existing.runAttempt !== incident.runAttempt || existing.headSha !== incident.headSha;
+        const current = await this.readOpenIssue(openIssue.number, episodeKey);
+        const existing = extractCiIncidentFromText(current.body ?? "");
+        const listed = extractCiIncidentFromText(openIssue.body ?? "");
+        const known = /* @__PURE__ */ new Set([
+          ...existing?.recoveryJobNames ?? [],
+          ...(existing?.failedJobs ?? []).map((job) => job.name)
+        ]);
+        if (listed && (!existing || existing.runId < listed.runId || existing.runId === listed.runId && (existing.runAttempt < listed.runAttempt || existing.headSha !== listed.headSha) || existing.episodeKey !== listed.episodeKey || existing.repository !== listed.repository || existing.workflowPath !== listed.workflowPath || existing.branch !== listed.branch || listed.recoveryEvidenceIncomplete && !existing.recoveryEvidenceIncomplete || listed.failedJobs.some((job) => !known.has(job.name)) || listed.recoveryJobNames?.some((name) => !known.has(name)))) {
+          throw new Error("Direct tracking issue read regressed from the indexed evidence");
+        }
+        if (existing && (existing.runId === incident.runId && existing.headSha !== incident.headSha || existing.repository !== incident.repository || existing.workflowPath !== incident.workflowPath || existing.branch !== incident.branch)) {
+          throw new Error("Conflicting incident identity");
+        }
+        const stale = existing && (incident.runId < existing.runId || incident.runId === existing.runId && incident.runAttempt < existing.runAttempt);
+        const latest = stale ? existing : incident;
+        const recoveryJobNames = [.../* @__PURE__ */ new Set([
+          ...existing?.recoveryJobNames ?? [],
+          ...(existing?.failedJobs ?? []).map((job) => job.name),
+          ...incident.recoveryJobNames ?? [],
+          ...incident.failedJobs.map((job) => job.name)
+        ])].sort();
+        const incomplete = existing?.recoveryEvidenceIncomplete || incident.recoveryEvidenceIncomplete || recoveryJobNames.length > 100;
+        const needsUpdate = !existing || incomplete && !existing.recoveryEvidenceIncomplete || existing.runId !== latest.runId || existing.runAttempt !== latest.runAttempt || recoveryJobNames.some((name) => !(existing.recoveryJobNames ?? existing.failedJobs.map((job) => job.name)).includes(name));
         if (needsUpdate) {
-          const url3 = `${this.apiBaseUrl}/repos/${this.repository}/issues/${openIssue.number}`;
-          const { data } = await this.requestJson("PATCH", url3, `update issue #${openIssue.number}`, {
-            body: renderTrackingIssueBody(episodeKey, incident)
+          const packet = parseCiIncident({
+            ...latest,
+            recoveryJobNames: recoveryJobNames.slice(0, 100),
+            ...incomplete ? { recoveryEvidenceIncomplete: true } : {}
           });
+          const url3 = `${this.apiBaseUrl}/repos/${this.repository}/issues/${openIssue.number}`;
+          await this.requestJson("PATCH", url3, `update issue #${openIssue.number}`, {
+            body: renderTrackingIssueBody(episodeKey, packet)
+          });
+          const data = await this.readOpenIssue(openIssue.number, episodeKey);
+          if (JSON.stringify(extractCiIncidentFromText(data.body ?? "")) !== JSON.stringify(packet)) {
+            throw new Error("Could not confirm persisted recovery requirements");
+          }
+          if (stale)
+            throw new Error("Stale incident cannot acquire an execution lease");
           return { issue: data, created: false, resolved: false };
         }
+        if (stale)
+          throw new Error("Stale incident cannot acquire an execution lease");
       }
       return { issue: openIssue, created: false, resolved: false };
     }
     const closedIssue = matches[0];
     if (closedIssue) {
       const comments = await this.listComments(closedIssue.number);
-      const replayed = replayIssueComments(comments, episodeKey);
+      const replayed = replayIssueComments(comments, episodeKey, this.trustPolicy, true);
       if (replayed.outcome?.kind === "verified-green") {
         return { issue: closedIssue, created: false, resolved: true };
       }
+      throw new Error("Closed tracker lacks verified recovery. Reopen the original issue before retrying.");
     }
     const url2 = `${this.apiBaseUrl}/repos/${this.repository}/issues`;
     const { data: createdIssue } = await this.requestJson("POST", url2, "create incident issue", {
@@ -952,8 +1140,16 @@ var GitHubIssueLeaseStore = class {
       body: renderTrackingIssueBody(episodeKey, incident),
       labels: [this.label]
     });
-    const canonical = (await this.findTrackingIssues(episodeKey)).find((issue3) => issue3.state === "open") ?? createdIssue;
-    return { issue: canonical, created: true, resolved: false };
+    this.assertTrustedWrittenActor(createdIssue, "tracking issue");
+    for (const ms of [0, 250, 500, 1e3, 2e3, 4e3, 8e3, 8e3]) {
+      if (ms)
+        await delay(ms);
+      const canonical = (await this.findTrackingIssues(episodeKey)).find((issue3) => issue3.state === "open");
+      if (canonical?.number === createdIssue.number) {
+        return { issue: canonical, created: true, resolved: false };
+      }
+    }
+    throw new Error("Cannot verify tracking issue in the GitHub label index");
   }
   async claim(request) {
     const episodeKey = assertSingleLine(request.episodeKey, "episodeKey");
@@ -966,12 +1162,12 @@ var GitHubIssueLeaseStore = class {
     }
     const now = request.now ?? this.nowFn();
     const nowMs = now.getTime();
-    const { issue: issue3, resolved } = await this.ensureTrackingIssue(episodeKey, incident);
+    const { issue: issue3, resolved } = await this.ensureTrackingIssue(episodeKey, incident, request.expectedIssueNumber);
     if (resolved) {
       return deepFreeze2({ acquired: false, reason: "already-resolved" });
     }
     const beforeComments = await this.listComments(issue3.number);
-    const beforeState = replayIssueComments(beforeComments, episodeKey);
+    const beforeState = replayIssueComments(beforeComments, episodeKey, this.trustPolicy);
     if (beforeState.outcome?.kind === "verified-green") {
       return deepFreeze2({ acquired: false, reason: "already-resolved" });
     }
@@ -989,20 +1185,22 @@ var GitHubIssueLeaseStore = class {
     const markerPayload = {
       action: "claim",
       ...lease,
-      eventAt: lease.claimedAt
+      eventAt: lease.claimedAt,
+      ttlSeconds
     };
     const commentBody = [
       `Claiming CI incident lease for worker \`${workerId}\` (\`${workerKind}\`), expires at \`${lease.expiresAt}\`.`,
       "",
       formatScopedMarker(LEASE_MARKER_PREFIX, markerPayload)
     ].join("\n");
-    await this.postComment(issue3.number, commentBody);
+    const posted = await this.postComment(issue3.number, commentBody);
+    this.assertTrustedWrittenActor(posted, "lease claim comment");
     const afterComments = await this.listComments(issue3.number);
-    const afterState = replayIssueComments(afterComments, episodeKey);
+    const afterState = replayIssueComments(afterComments, episodeKey, this.trustPolicy);
     if (afterState.outcome?.kind === "verified-green") {
       return deepFreeze2({ acquired: false, reason: "already-resolved" });
     }
-    if (afterState.lease?.leaseToken === lease.leaseToken) {
+    if (afterState.lease?.leaseToken === lease.leaseToken && afterState.lastAppliedCommentId === posted.id && (await this.findTrackingIssues(episodeKey)).find((candidate) => candidate.state === "open")?.number === issue3.number) {
       return deepFreeze2({ acquired: true, lease: afterState.lease });
     }
     return deepFreeze2({
@@ -1022,7 +1220,7 @@ var GitHubIssueLeaseStore = class {
     if (!openIssue)
       return deepFreeze2({ renewed: false, reason: "not-found" });
     const comments = await this.listComments(openIssue.number);
-    const state = replayIssueComments(comments, episodeKey);
+    const state = replayIssueComments(comments, episodeKey, this.trustPolicy);
     if (!state.lease)
       return deepFreeze2({ renewed: false, reason: "not-found" });
     if (state.lease.leaseToken !== leaseToken)
@@ -1036,14 +1234,30 @@ var GitHubIssueLeaseStore = class {
     const markerPayload = {
       action: "heartbeat",
       ...renewed,
-      eventAt: now.toISOString()
+      eventAt: now.toISOString(),
+      ttlSeconds
     };
-    await this.postComment(openIssue.number, [
+    const posted = await this.postComment(openIssue.number, [
       `Renewed lease for \`${renewed.workerId}\`, new expiry \`${renewed.expiresAt}\`.`,
       "",
       formatScopedMarker(LEASE_MARKER_PREFIX, markerPayload)
     ].join("\n"));
-    return deepFreeze2({ renewed: true, lease: renewed });
+    this.assertTrustedWrittenActor(posted, "lease heartbeat comment");
+    const afterComments = await this.listComments(openIssue.number);
+    const afterState = replayIssueComments(afterComments, episodeKey, this.trustPolicy);
+    if (afterState.outcome?.kind === "verified-green") {
+      return deepFreeze2({ renewed: false, reason: "expired" });
+    }
+    if (!afterState.lease) {
+      return deepFreeze2({ renewed: false, reason: "not-found" });
+    }
+    if (afterState.lease.leaseToken !== leaseToken) {
+      return deepFreeze2({ renewed: false, reason: "token-mismatch" });
+    }
+    if ((afterState.lastAppliedCommentId ?? -1) < posted.id) {
+      return deepFreeze2({ renewed: false, reason: "expired" });
+    }
+    return deepFreeze2({ renewed: true, lease: afterState.lease });
   }
   async release(request) {
     const episodeKey = assertSingleLine(request.episodeKey, "episodeKey");
@@ -1054,7 +1268,7 @@ var GitHubIssueLeaseStore = class {
     if (!openIssue)
       return deepFreeze2({ released: false, reason: "not-found" });
     const comments = await this.listComments(openIssue.number);
-    const state = replayIssueComments(comments, episodeKey);
+    const state = replayIssueComments(comments, episodeKey, this.trustPolicy);
     if (!state.lease)
       return deepFreeze2({ released: false, reason: "not-found" });
     if (state.lease.leaseToken !== leaseToken)
@@ -1066,11 +1280,12 @@ var GitHubIssueLeaseStore = class {
       eventAt: now.toISOString(),
       ...reason ? { reason } : {}
     };
-    await this.postComment(openIssue.number, [
+    const posted = await this.postComment(openIssue.number, [
       `Released lease for \`${state.lease.workerId}\`${reason ? ` (${reason})` : ""}.`,
       "",
       formatScopedMarker(LEASE_MARKER_PREFIX, markerPayload)
     ].join("\n"));
+    this.assertTrustedWrittenActor(posted, "lease release comment");
     return deepFreeze2({ released: true });
   }
   async status(episodeKeyInput, nowInput) {
@@ -1082,12 +1297,12 @@ var GitHubIssueLeaseStore = class {
     if (!issue3)
       return deepFreeze2({ episodeKey, state: "unclaimed" });
     const comments = await this.listComments(issue3.number);
-    const state = replayIssueComments(comments, episodeKey);
+    const state = replayIssueComments(comments, episodeKey, this.trustPolicy, issue3.state === "closed");
     const meta3 = {
       issueNumber: issue3.number,
       ...issue3.html_url ? { issueUrl: issue3.html_url } : {}
     };
-    if (state.outcome?.kind === "verified-green" || issue3.state === "closed" && state.outcome) {
+    if (state.outcome?.kind === "verified-green") {
       return deepFreeze2({
         episodeKey,
         state: "resolved",
@@ -1121,11 +1336,14 @@ var GitHubIssueLeaseStore = class {
       throw new Error(`No tracking issue found for episodeKey ${JSON.stringify(episodeKey)}`);
     }
     const comments = await this.listComments(issue3.number);
-    const state = replayIssueComments(comments, episodeKey);
+    const state = replayIssueComments(comments, episodeKey, this.trustPolicy);
     if (request.leaseToken !== void 0 && isLeaseActive(state.lease, nowMs) && state.lease.leaseToken !== request.leaseToken) {
       throw new Error(`Lease token mismatch while recording outcome for ${episodeKey}`);
     }
     const outcome = buildOutcome(request.outcome, now);
+    if (request.closeIssue && outcome.kind !== "verified-green") {
+      throw new Error("Only verified-green can close a GitHub incident");
+    }
     const markerPayload = {
       episodeKey,
       ...outcome
@@ -1140,8 +1358,12 @@ var GitHubIssueLeaseStore = class {
     if (outcome.fixSha)
       lines.push(`- **Fix SHA**: \`${outcome.fixSha}\``);
     lines.push("", formatScopedMarker(OUTCOME_MARKER_PREFIX, markerPayload));
-    await this.postComment(issue3.number, lines.join("\n"));
-    const shouldClose = request.closeIssue ?? outcome.kind === "verified-green";
+    const posted = await this.postComment(issue3.number, lines.join("\n"));
+    this.assertTrustedWrittenActor(posted, "incident outcome comment");
+    if (outcome.kind === "verified-green" && !canVerifyRecovery(posted, this.trustPolicy)) {
+      throw new Error("GitHub comment author lacks recovery authority");
+    }
+    const shouldClose = outcome.kind === "verified-green" && request.closeIssue !== false;
     if (shouldClose && issue3.state !== "closed") {
       const url2 = `${this.apiBaseUrl}/repos/${this.repository}/issues/${issue3.number}`;
       await this.requestJson("PATCH", url2, `close issue #${issue3.number}`, {
@@ -14781,9 +15003,9 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
       const rhs = this.rhs === void 0 ? "" : ` = ${this.rhs}`;
       return `${varKind} ${this.name}${rhs};` + _n;
     }
-    optimizeNames(names, constants) {
+    optimizeNames(names, constants2) {
       if (!names[this.name.str]) return;
-      if (this.rhs) this.rhs = optimizeExpr(this.rhs, names, constants);
+      if (this.rhs) this.rhs = optimizeExpr(this.rhs, names, constants2);
       return this;
     }
     get names() {
@@ -14800,9 +15022,9 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
     render({ _n }) {
       return `${this.lhs} = ${this.rhs};` + _n;
     }
-    optimizeNames(names, constants) {
+    optimizeNames(names, constants2) {
       if (this.lhs instanceof code_1.Name && !names[this.lhs.str] && !this.sideEffects) return;
-      this.rhs = optimizeExpr(this.rhs, names, constants);
+      this.rhs = optimizeExpr(this.rhs, names, constants2);
       return this;
     }
     get names() {
@@ -14861,8 +15083,8 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
     optimizeNodes() {
       return `${this.code}` ? this : void 0;
     }
-    optimizeNames(names, constants) {
-      this.code = optimizeExpr(this.code, names, constants);
+    optimizeNames(names, constants2) {
+      this.code = optimizeExpr(this.code, names, constants2);
       return this;
     }
     get names() {
@@ -14888,12 +15110,12 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
       }
       return nodes.length > 0 ? this : void 0;
     }
-    optimizeNames(names, constants) {
+    optimizeNames(names, constants2) {
       const { nodes } = this;
       let i = nodes.length;
       while (i--) {
         const n = nodes[i];
-        if (n.optimizeNames(names, constants)) continue;
+        if (n.optimizeNames(names, constants2)) continue;
         subtractNames(names, n.names);
         nodes.splice(i, 1);
       }
@@ -14940,11 +15162,11 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
       if (cond === false || !this.nodes.length) return void 0;
       return this;
     }
-    optimizeNames(names, constants) {
+    optimizeNames(names, constants2) {
       var _a5;
-      this.else = (_a5 = this.else) === null || _a5 === void 0 ? void 0 : _a5.optimizeNames(names, constants);
-      if (!(super.optimizeNames(names, constants) || this.else)) return;
-      this.condition = optimizeExpr(this.condition, names, constants);
+      this.else = (_a5 = this.else) === null || _a5 === void 0 ? void 0 : _a5.optimizeNames(names, constants2);
+      if (!(super.optimizeNames(names, constants2) || this.else)) return;
+      this.condition = optimizeExpr(this.condition, names, constants2);
       return this;
     }
     get names() {
@@ -14966,9 +15188,9 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
     render(opts) {
       return `for(${this.iteration})` + super.render(opts);
     }
-    optimizeNames(names, constants) {
-      if (!super.optimizeNames(names, constants)) return;
-      this.iteration = optimizeExpr(this.iteration, names, constants);
+    optimizeNames(names, constants2) {
+      if (!super.optimizeNames(names, constants2)) return;
+      this.iteration = optimizeExpr(this.iteration, names, constants2);
       return this;
     }
     get names() {
@@ -15003,9 +15225,9 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
     render(opts) {
       return `for(${this.varKind} ${this.name} ${this.loop} ${this.iterable})` + super.render(opts);
     }
-    optimizeNames(names, constants) {
-      if (!super.optimizeNames(names, constants)) return;
-      this.iterable = optimizeExpr(this.iterable, names, constants);
+    optimizeNames(names, constants2) {
+      if (!super.optimizeNames(names, constants2)) return;
+      this.iterable = optimizeExpr(this.iterable, names, constants2);
       return this;
     }
     get names() {
@@ -15044,11 +15266,11 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
       (_b = this.finally) === null || _b === void 0 || _b.optimizeNodes();
       return this;
     }
-    optimizeNames(names, constants) {
+    optimizeNames(names, constants2) {
       var _a5, _b;
-      super.optimizeNames(names, constants);
-      (_a5 = this.catch) === null || _a5 === void 0 || _a5.optimizeNames(names, constants);
-      (_b = this.finally) === null || _b === void 0 || _b.optimizeNames(names, constants);
+      super.optimizeNames(names, constants2);
+      (_a5 = this.catch) === null || _a5 === void 0 || _a5.optimizeNames(names, constants2);
+      (_b = this.finally) === null || _b === void 0 || _b.optimizeNames(names, constants2);
       return this;
     }
     get names() {
@@ -15297,7 +15519,7 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
   function addExprNames(names, from) {
     return from instanceof code_1._CodeOrName ? addNames(names, from.names) : names;
   }
-  function optimizeExpr(expr, names, constants) {
+  function optimizeExpr(expr, names, constants2) {
     if (expr instanceof code_1.Name) return replaceName(expr);
     if (!canOptimize(expr)) return expr;
     return new code_1._Code(expr._items.reduce((items, c) => {
@@ -15307,13 +15529,13 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
       return items;
     }, []));
     function replaceName(n) {
-      const c = constants[n.str];
+      const c = constants2[n.str];
       if (c === void 0 || names[n.str] !== 1) return n;
       delete names[n.str];
       return c;
     }
     function canOptimize(e) {
-      return e instanceof code_1._Code && e._items.some((c) => c instanceof code_1.Name && names[c.str] === 1 && constants[c.str] !== void 0);
+      return e instanceof code_1._Code && e._items.some((c) => c instanceof code_1.Name && names[c.str] === 1 && constants2[c.str] !== void 0);
     }
   }
   function subtractNames(names, from) {
@@ -29449,6 +29671,17 @@ function superRefine2(fn, params) {
   return _superRefine2(fn, params);
 }
 
+// server/src/connection.ts
+import { execFileSync } from "node:child_process";
+import {
+  closeSync as closeSync2,
+  constants,
+  fstatSync,
+  openSync as openSync2,
+  readFileSync as readFileSync3
+} from "node:fs";
+import { join as join2 } from "node:path";
+
 // server/src/store.ts
 import {
   existsSync as existsSync2,
@@ -29553,18 +29786,18 @@ var LocalGuardianState = class {
       return {};
     }
   }
-  readUsageReceipts(explicitPath) {
-    const targetPath = explicitPath?.trim() || this.defaultUsagePath;
+  readUsageReceipts(repository) {
+    const targetPath = this.defaultUsagePath;
     if (!existsSync2(targetPath)) return [];
     try {
       const parsed = JSON.parse(readFileSync2(targetPath, "utf8"));
       const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.receipts) ? parsed.receipts : [];
       const records = [];
       for (const item of list) {
-        if (!item || typeof item !== "object") continue;
-        const buildTurns = Number(item.buildTurns);
-        const postOpenTurns = Number(item.postOpenTurns);
-        if (!Number.isFinite(buildTurns) || !Number.isFinite(postOpenTurns) || buildTurns < 0 || postOpenTurns < 0) {
+        if (typeof item?.repository !== "string" || item.repository.toLowerCase() !== repository.toLowerCase()) continue;
+        const buildTurns = item.buildTurns;
+        const postOpenTurns = item.postOpenTurns;
+        if (!Number.isSafeInteger(item.prNumber) || item.prNumber <= 0 || !Number.isSafeInteger(buildTurns) || !Number.isSafeInteger(postOpenTurns) || buildTurns < 0 || postOpenTurns < 0) {
           continue;
         }
         records.push({
@@ -29581,10 +29814,89 @@ var LocalGuardianState = class {
   }
 };
 
+// server/src/connection.ts
+function selectedAccountToken(account) {
+  const env = { ...process.env, GH_PROMPT_DISABLED: "1" };
+  delete env.GH_TOKEN;
+  delete env.GITHUB_TOKEN;
+  try {
+    return execFileSync(
+      "gh",
+      ["auth", "token", "--hostname", "github.com", "--user", account],
+      {
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5e3,
+        maxBuffer: 8192,
+        windowsHide: true
+      }
+    ).trim();
+  } catch {
+    throw new Error(
+      "Cannot read the selected github.com login. Check gh auth status and restart Station."
+    );
+  }
+}
+function readConnection(dataDir, getToken = selectedAccountToken) {
+  let fd;
+  try {
+    fd = openSync2(
+      join2(dataDir, "github-cli.json"),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+    );
+  } catch (error3) {
+    if (error3.code === "ENOENT") return void 0;
+    throw new Error("Cannot open the CI Guardian GitHub CLI configuration.");
+  }
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.size > 8192 || process.getuid && (info.uid !== process.getuid() || (info.mode & 63) !== 0)) {
+      throw new Error("Expected a private, owner-only github-cli.json file.");
+    }
+    const config3 = JSON.parse(readFileSync3(fd, "utf8"));
+    if (typeof config3?.account !== "string" || !/^[a-z0-9][a-z0-9-]{0,38}$/i.test(config3.account) || !Array.isArray(config3.repositories) || !config3.repositories.length || config3.repositories.length > 50)
+      throw new Error("Expected a GitHub account and 1\u201350 repositories.");
+    const repositories = config3.repositories.map(
+      (repo) => validateRepository(repo)
+    );
+    const token = getToken(config3.account);
+    if (!token) throw new Error("GitHub CLI returned no credential.");
+    return { repositories, token };
+  } finally {
+    closeSync2(fd);
+  }
+}
+
+// server/src/types.ts
+function publicLease({ workerId, workerKind, expiresAt }) {
+  return { workerId, workerKind, expiresAt };
+}
+
 // server/src/github.ts
 var MAX_API_JSON_BYTES3 = 4 * 1024 * 1024;
 var EPISODE_MARKER_PREFIX2 = "<!-- plumb:episode/v1 ";
 var MARKER_SUFFIX3 = " -->";
+var CANONICAL_CI_WORKFLOW_FILE = "ci.yml";
+var CANONICAL_CI_WORKFLOW_PATH = `.github/workflows/${CANONICAL_CI_WORKFLOW_FILE}`;
+var CANONICAL_MAIN_BRANCH = "main";
+var MAX_ISSUE_PAGES2 = 5;
+var ISSUES_PER_PAGE = 100;
+var MAX_CI_RUN_PAGES = 3;
+var CI_RUNS_PER_PAGE = 20;
+var MAX_CLOSED_PR_PAGES = 5;
+var MAX_OPEN_PR_PAGES = 2;
+var MAX_PR_COMMIT_PAGES = 3;
+var PR_COMMITS_PER_PAGE = 100;
+var GITHUB_PR_COMMIT_CAP = 250;
+var GitHubApiError = class extends Error {
+  status;
+  constructor(message, status) {
+    super(message);
+    this.name = "GitHubApiError";
+    this.status = status;
+  }
+};
 function extractEpisodeKeyFromBody(body) {
   if (!body) return null;
   const start = body.indexOf(EPISODE_MARKER_PREFIX2);
@@ -29602,6 +29914,18 @@ function extractEpisodeKeyFromBody(body) {
     }
   }
   return extractCiIncidentFromText(body)?.episodeKey ?? null;
+}
+function parseHasNextPage(headers, pageLength, perPage) {
+  const link = headers.get("link");
+  if (link) {
+    return /<[^>]+>;\s*rel="next"/i.test(link);
+  }
+  return pageLength >= perPage;
+}
+function isCanonicalMainPushCiRun(run) {
+  return Boolean(
+    run && run.status === "completed" && run.event === "push" && run.head_branch === CANONICAL_MAIN_BRANCH && run.path === CANONICAL_CI_WORKFLOW_PATH && typeof run.conclusion === "string" && run.conclusion !== "skipped"
+  );
 }
 async function readBoundedJson2(response, label) {
   const text = await response.text();
@@ -29629,11 +29953,11 @@ var GuardianGitHubClient = class {
     return {
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
-      "User-Agent": "station-ci-guardian/1.0.0",
+      "User-Agent": "station-ci-guardian/1.0.1",
       ...this.token ? { Authorization: `Bearer ${this.token}` } : {}
     };
   }
-  async getJson(path2, label) {
+  async getJsonWithMeta(path2, label) {
     const response = await this.fetchImpl(`${this.apiBaseUrl}${path2}`, {
       method: "GET",
       headers: this.headers()
@@ -29641,11 +29965,13 @@ var GuardianGitHubClient = class {
     if (!response.ok) {
       await response.body?.cancel().catch(() => {
       });
-      throw new Error(
-        `GitHub API GET failed for ${label} (HTTP ${response.status})`
+      throw new GitHubApiError(
+        `GitHub API GET failed for ${label} (HTTP ${response.status})`,
+        response.status
       );
     }
-    return readBoundedJson2(response, label);
+    const data = await readBoundedJson2(response, label);
+    return { data, headers: response.headers };
   }
   leaseStore(repository, label = DEFAULT_GITHUB_INCIDENT_LABEL) {
     const repo = validateRepository(repository);
@@ -29664,34 +29990,65 @@ var GuardianGitHubClient = class {
   async listEpisodes(options) {
     const repository = validateRepository(options.repository);
     const label = options.label?.trim() || DEFAULT_GITHUB_INCIDENT_LABEL;
-    const issueState = options.includeResolved ? "all" : "open";
-    const issues = await this.getJson(
-      `/repos/${repository}/issues?state=${issueState}&labels=${encodeURIComponent(label)}&per_page=50&sort=updated&direction=desc`,
-      `incident issues for ${repository}`
-    );
+    const warnings = [];
+    const issues = [];
+    let issuesTruncated = false;
+    for (let page = 1; page <= MAX_ISSUE_PAGES2; page++) {
+      const { data: pageRows, headers } = await this.getJsonWithMeta(
+        `/repos/${repository}/issues?state=all&labels=${encodeURIComponent(label)}&per_page=${ISSUES_PER_PAGE}&sort=updated&direction=desc&page=${page}`,
+        `incident issues for ${repository} (page ${page})`
+      );
+      if (!Array.isArray(pageRows)) throw new Error("Invalid incident issue listing");
+      if (pageRows.length === 0) break;
+      issues.push(...pageRows);
+      const hasNext = parseHasNextPage(headers, pageRows.length, ISSUES_PER_PAGE);
+      if (!hasNext) break;
+      if (page === MAX_ISSUE_PAGES2) {
+        issuesTruncated = true;
+        warnings.push(
+          `Incident issue scan for ${repository} reached the ${MAX_ISSUE_PAGES2 * ISSUES_PER_PAGE}-issue pagination cap; older tracking issues may be omitted.`
+        );
+      }
+    }
     const store = this.token ? this.leaseStore(repository, label) : null;
     const seenKeys = /* @__PURE__ */ new Set();
     const episodes = [];
-    for (const issue3 of Array.isArray(issues) ? issues : []) {
+    let remaining = 30;
+    issues.sort((a, b) => Number(a.state === "closed") - Number(b.state === "closed"));
+    for (const issue3 of issues) {
       if (!issue3 || issue3.pull_request) continue;
       const incident = issue3.body ? extractCiIncidentFromText(issue3.body) : null;
       const episodeKey = incident?.episodeKey ?? extractEpisodeKeyFromBody(issue3.body);
       if (!episodeKey || seenKeys.has(episodeKey)) continue;
-      seenKeys.add(episodeKey);
-      let statusState = issue3.state === "closed" ? "resolved" : "unclaimed";
+      if (remaining-- <= 0) {
+        warnings.push("Stopped after 30 incident checks. Older episodes remain unverified.");
+        issuesTruncated = true;
+        break;
+      }
+      let statusState = "unclaimed";
+      let isMine = false;
       let lease = null;
       let outcome = null;
       let issueNumber = issue3.number;
       let issueUrl = issue3.html_url;
       if (store) {
         const liveStatus = await store.status(episodeKey, this.now());
+        if (liveStatus.issueNumber !== issue3.number) {
+          warnings.push(`Ignored issue #${issue3.number} because it does not match the trusted tracker.`);
+          continue;
+        }
         statusState = liveStatus.state;
-        lease = liveStatus.lease ?? null;
+        lease = liveStatus.lease ? publicLease(liveStatus.lease) : null;
+        isMine = statusState === "claimed" && !!liveStatus.lease && options.ownsLease(episodeKey, liveStatus.lease.leaseToken);
         outcome = liveStatus.outcome ?? null;
         issueNumber = liveStatus.issueNumber ?? issue3.number;
         issueUrl = liveStatus.issueUrl ?? issue3.html_url;
       }
+      seenKeys.add(episodeKey);
       if (!options.includeResolved && statusState === "resolved") continue;
+      if (issue3.state === "closed" && statusState !== "resolved") {
+        warnings.push(`Closed issue #${issue3.number} lacks verified recovery. Review it before claiming.`);
+      }
       episodes.push({
         repository,
         episodeKey,
@@ -29702,11 +30059,18 @@ var GuardianGitHubClient = class {
         incident,
         lease,
         outcome,
-        isMine: statusState === "claimed" && lease !== null && lease.workerId === options.workerId
+        isMine
       });
     }
-    const trunkHealth = await this.inferTrunkHealth(repository, episodes);
-    return { episodes, trunkHealth };
+    const health = await this.inferTrunkHealth(repository, episodes);
+    return {
+      episodes,
+      trunkHealth: issuesTruncated && health.trunkHealth === "green" ? "unknown" : health.trunkHealth,
+      issuesTruncated,
+      runsTruncated: health.runsTruncated,
+      healthVerifiedByCiYml: !issuesTruncated && health.healthVerifiedByCiYml,
+      warnings: [...warnings, ...health.warnings]
+    };
   }
   async inferTrunkHealth(repository, episodes) {
     const unresolved = episodes.filter((ep) => ep.state !== "resolved");
@@ -29714,38 +30078,143 @@ var GuardianGitHubClient = class {
       const allMitigated = unresolved.every(
         (ep) => ep.outcome?.kind === "fix-proposed" || ep.outcome?.kind === "not-reproduced"
       );
-      return allMitigated ? "degraded" : "broken";
+      return {
+        trunkHealth: allMitigated ? "degraded" : "broken",
+        runsTruncated: false,
+        healthVerifiedByCiYml: false,
+        warnings: []
+      };
     }
+    let runsTruncated = false;
     try {
-      const runs = await this.getJson(
-        `/repos/${repository}/actions/runs?branch=main&event=push&status=completed&per_page=20`,
-        `main workflow runs for ${repository}`
-      );
-      const completedPushRuns = (Array.isArray(runs.workflow_runs) ? runs.workflow_runs : []).filter(
-        (run) => run && run.status === "completed" && (!run.event || run.event === "push") && typeof run.conclusion === "string" && run.conclusion !== "skipped"
-      );
-      const latest = completedPushRuns.find(
-        (run) => run.path === ".github/workflows/ci.yml"
-      ) ?? completedPushRuns[0];
-      if (!latest) return "green";
-      if (latest.conclusion === "success") return "green";
-      if (latest.conclusion === "failure" || latest.conclusion === "timed_out") {
-        return "broken";
+      for (let page = 1; page <= MAX_CI_RUN_PAGES; page++) {
+        const { data: runs, headers } = await this.getJsonWithMeta(
+          `/repos/${repository}/actions/workflows/${CANONICAL_CI_WORKFLOW_FILE}/runs?branch=${CANONICAL_MAIN_BRANCH}&event=push&status=completed&per_page=${CI_RUNS_PER_PAGE}&page=${page}`,
+          `canonical main push ${CANONICAL_CI_WORKFLOW_FILE} runs for ${repository} (page ${page})`
+        );
+        const pageRuns = Array.isArray(runs.workflow_runs) ? runs.workflow_runs : [];
+        const latest = pageRuns.find(isCanonicalMainPushCiRun);
+        if (latest) {
+          if (latest.conclusion === "success") {
+            const { data: tip } = await this.getJsonWithMeta(
+              `/repos/${repository}/commits/main`,
+              `current main commit for ${repository}`
+            );
+            if (!latest.head_sha || !/^[a-f0-9]{40}$/i.test(latest.head_sha) || tip.sha !== latest.head_sha) {
+              return {
+                trunkHealth: "unknown",
+                runsTruncated: false,
+                healthVerifiedByCiYml: false,
+                warnings: ["The successful CI run does not verify the current main commit."]
+              };
+            }
+            return {
+              trunkHealth: "green",
+              runsTruncated: false,
+              healthVerifiedByCiYml: true,
+              warnings: []
+            };
+          }
+          if (latest.conclusion === "failure" || latest.conclusion === "timed_out" || latest.conclusion === "startup_failure") {
+            return {
+              trunkHealth: "broken",
+              runsTruncated: false,
+              healthVerifiedByCiYml: true,
+              warnings: [
+                `Latest canonical main push ${CANONICAL_CI_WORKFLOW_PATH} run for ${repository} concluded "${latest.conclusion}".`
+              ]
+            };
+          }
+          return {
+            trunkHealth: "degraded",
+            runsTruncated: false,
+            healthVerifiedByCiYml: true,
+            warnings: [
+              `Latest canonical main push ${CANONICAL_CI_WORKFLOW_PATH} run for ${repository} concluded "${latest.conclusion}".`
+            ]
+          };
+        }
+        if (pageRuns.length === 0) break;
+        const hasNext = parseHasNextPage(
+          headers,
+          pageRuns.length,
+          CI_RUNS_PER_PAGE
+        );
+        if (!hasNext) break;
+        if (page === MAX_CI_RUN_PAGES) {
+          runsTruncated = true;
+        }
       }
-      return "degraded";
-    } catch {
-      return "green";
+      return {
+        trunkHealth: "unknown",
+        runsTruncated,
+        healthVerifiedByCiYml: false,
+        warnings: [
+          runsTruncated ? `Scanned ${MAX_CI_RUN_PAGES * CI_RUNS_PER_PAGE} completed ${CANONICAL_CI_WORKFLOW_PATH} push runs on main for ${repository} without finding a non-skipped canonical run (pagination cap reached); trunk health is unknown.` : `No completed non-skipped canonical main push ${CANONICAL_CI_WORKFLOW_PATH} run found for ${repository}; trunk health is unknown.`
+        ]
+      };
+    } catch (error3) {
+      if (error3 instanceof GitHubApiError && error3.status === 404) {
+        return {
+          trunkHealth: "unknown",
+          runsTruncated: false,
+          healthVerifiedByCiYml: false,
+          warnings: [
+            `Canonical ${CANONICAL_CI_WORKFLOW_PATH} workflow was not found for ${repository}; trunk health is unknown.`
+          ]
+        };
+      }
+      return {
+        trunkHealth: "unavailable",
+        runsTruncated: false,
+        healthVerifiedByCiYml: false,
+        warnings: [
+          `GitHub Actions API unavailable for ${repository} (${error3 instanceof Error ? error3.message : String(error3)}); trunk health could not be verified.`
+        ]
+      };
     }
+  }
+  async listPrCommits(repository, prNumber) {
+    const allCommits = [];
+    const seenShas = /* @__PURE__ */ new Set();
+    let truncated = false;
+    for (let page = 1; page <= MAX_PR_COMMIT_PAGES; page++) {
+      const { data: pageRows, headers } = await this.getJsonWithMeta(
+        `/repos/${repository}/pulls/${prNumber}/commits?per_page=${PR_COMMITS_PER_PAGE}&page=${page}`,
+        `commits for ${repository}#${prNumber} (page ${page})`
+      );
+      if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+      for (const row of pageRows) {
+        if (!row || typeof row.sha !== "string" || seenShas.has(row.sha)) {
+          continue;
+        }
+        seenShas.add(row.sha);
+        allCommits.push(row);
+      }
+      const hasNext = parseHasNextPage(
+        headers,
+        pageRows.length,
+        PR_COMMITS_PER_PAGE
+      );
+      if (!hasNext) break;
+      if (page === MAX_PR_COMMIT_PAGES) {
+        truncated = true;
+      }
+    }
+    if (allCommits.length >= GITHUB_PR_COMMIT_CAP) {
+      truncated = true;
+    }
+    return { commits: allCommits, truncated };
   }
   async listPullRequestsWithCommits(options) {
     const repository = validateRepository(options.repository);
     const selected = [];
     const seenNumbers = /* @__PURE__ */ new Set();
+    let pullsScanTruncated = false;
     if (options.state === "closed") {
       const perPage = Math.min(100, Math.max(options.limit * 4, 40));
-      const maxPages = 3;
-      for (let page = 1; page <= maxPages && selected.length < options.limit; page++) {
-        const pageRows = await this.getJson(
+      for (let page = 1; page <= MAX_CLOSED_PR_PAGES && selected.length < options.limit; page++) {
+        const { data: pageRows, headers } = await this.getJsonWithMeta(
           `/repos/${repository}/pulls?state=closed&sort=updated&direction=desc&per_page=${perPage}&page=${page}`,
           `pull requests for ${repository} (page ${page})`
         );
@@ -29758,26 +30227,39 @@ var GuardianGitHubClient = class {
           selected.push(pr);
           if (selected.length >= options.limit) break;
         }
-        if (pageRows.length < perPage) break;
+        const hasNext = parseHasNextPage(headers, pageRows.length, perPage);
+        if (!hasNext) break;
+        if (page === MAX_CLOSED_PR_PAGES && selected.length < options.limit) {
+          pullsScanTruncated = true;
+        }
       }
     } else {
-      const pulls = await this.getJson(
-        `/repos/${repository}/pulls?state=${options.state}&sort=updated&direction=desc&per_page=${options.limit}`,
-        `pull requests for ${repository}`
-      );
-      for (const pr of Array.isArray(pulls) ? pulls : []) {
-        if (!pr || typeof pr.number !== "number") continue;
-        if (seenNumbers.has(pr.number)) continue;
-        seenNumbers.add(pr.number);
-        selected.push(pr);
-        if (selected.length >= options.limit) break;
+      const perPage = Math.min(100, Math.max(options.limit, 1));
+      for (let page = 1; page <= MAX_OPEN_PR_PAGES && selected.length < options.limit; page++) {
+        const { data: pageRows, headers } = await this.getJsonWithMeta(
+          `/repos/${repository}/pulls?state=${options.state}&sort=updated&direction=desc&per_page=${perPage}&page=${page}`,
+          `pull requests for ${repository} (page ${page})`
+        );
+        if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+        for (const pr of pageRows) {
+          if (!pr || typeof pr.number !== "number") continue;
+          if (seenNumbers.has(pr.number)) continue;
+          seenNumbers.add(pr.number);
+          selected.push(pr);
+          if (selected.length >= options.limit) break;
+        }
+        const hasNext = parseHasNextPage(headers, pageRows.length, perPage);
+        if (!hasNext) break;
+        if (page === MAX_OPEN_PR_PAGES && selected.length < options.limit) {
+          pullsScanTruncated = true;
+        }
       }
     }
     const samples = [];
     for (const pr of selected.slice(0, options.limit)) {
-      const commits = await this.getJson(
-        `/repos/${repository}/pulls/${pr.number}/commits?per_page=100`,
-        `commits for ${repository}#${pr.number}`
+      const { commits, truncated } = await this.listPrCommits(
+        repository,
+        pr.number
       );
       samples.push({
         number: pr.number,
@@ -29788,50 +30270,55 @@ var GuardianGitHubClient = class {
         branch: pr.head?.ref ?? "",
         createdAt: pr.created_at,
         mergedAt: pr.merged_at ?? null,
-        commits: (Array.isArray(commits) ? commits : []).map((row) => ({
+        commitsTruncated: truncated,
+        commits: commits.map((row) => ({
           sha: row.sha,
           message: row.commit?.message ?? "",
-          committedAt: row.commit?.committer?.date ?? row.commit?.author?.date ?? pr.created_at,
+          committedAt: row.commit?.committer?.date ?? row.commit?.author?.date ?? null,
           parentCount: Array.isArray(row.parents) ? row.parents.length : 1
         }))
       });
     }
-    return samples;
+    return { pullRequests: samples, pullsScanTruncated };
   }
 };
 
 // server/src/landing-tax.ts
-var MERGE_MAIN_PATTERN = /^Merge (?:branch|remote-tracking branch) ['"]?(?:origin\/)?(?:main|master)['"]?/i;
+var MERGE_MAIN_PATTERN = /^Merge (?:branch|remote-tracking branch) ['"]?(?:origin\/)?(?:main|master)['"]?(?:\s|$)/i;
 function round1(value) {
   return Math.round(value * 10) / 10;
 }
 function isMergeMainCommit(message, parentCount) {
   const firstLine = message.split(/\r?\n/, 1)[0]?.trim() ?? "";
-  return parentCount > 1 || MERGE_MAIN_PATTERN.test(firstLine);
+  return parentCount > 1 && MERGE_MAIN_PATTERN.test(firstLine);
 }
 function median(values) {
-  if (values.length === 0) return 0;
+  if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   if (sorted.length % 2 === 1) return round1(sorted[mid] ?? 0);
   return round1(((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2);
 }
 function findReceipt(pr, receipts) {
-  return receipts.find((r) => r.prNumber === pr.number) ?? receipts.find((r) => r.branch && r.branch === pr.branch);
+  const exact = receipts.filter((r) => r.prNumber === pr.number);
+  return exact.length === 1 ? exact[0] : void 0;
 }
 function computeBeforeAfter(entries) {
-  if (entries.length < 2) return null;
-  const chronological = [...entries].sort(
+  const measured = entries.filter(
+    (entry) => entry.commitChurnPct !== null
+  );
+  if (measured.length < 2) return null;
+  const chronological = [...measured].sort(
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)
   );
   const split = Math.floor(chronological.length / 2);
   const earlier = chronological.slice(0, split);
   const recent = chronological.slice(split);
   const earlierAvgPct = round1(
-    earlier.reduce((sum, item) => sum + item.landingTaxPct, 0) / earlier.length
+    earlier.reduce((sum, item) => sum + item.commitChurnPct, 0) / earlier.length
   );
   const recentAvgPct = round1(
-    recent.reduce((sum, item) => sum + item.landingTaxPct, 0) / recent.length
+    recent.reduce((sum, item) => sum + item.commitChurnPct, 0) / recent.length
   );
   return {
     earlierAvgPct,
@@ -29848,28 +30335,44 @@ function computeLandingTaxReport(options) {
   let totalPostOpenCommits = 0;
   let totalMergeMainCommits = 0;
   let usageReceiptsJoined = 0;
+  let prsWithTruncatedCommits = 0;
+  let prsWithMissingCommits = 0;
+  let commitsWithMissingTimestamps = 0;
   const turnTaxValues = [];
   for (const pr of options.pullRequests) {
     const createdAtMs = Date.parse(pr.createdAt);
+    let buildCommits = 0;
     let postOpenCommits = 0;
+    let unclassifiedCommits = 0;
     let mergeMainCommits = 0;
     for (const commit of pr.commits) {
-      const committedMs = Date.parse(commit.committedAt);
       const mergeMain = isMergeMainCommit(commit.message, commit.parentCount);
       if (mergeMain) mergeMainCommits += 1;
-      if (Number.isFinite(createdAtMs) && Number.isFinite(committedMs) && committedMs > createdAtMs) {
-        postOpenCommits += 1;
+      const committedMs = typeof commit.committedAt === "string" ? Date.parse(commit.committedAt) : Number.NaN;
+      if (Number.isFinite(createdAtMs) && Number.isFinite(committedMs)) {
+        if (committedMs > createdAtMs) {
+          postOpenCommits += 1;
+        } else {
+          buildCommits += 1;
+        }
+      } else {
+        unclassifiedCommits += 1;
+        commitsWithMissingTimestamps += 1;
       }
     }
     const commitCount = pr.commits.length;
-    const buildCommits = Math.max(0, commitCount - postOpenCommits);
-    const landingTaxPct = commitCount > 0 ? round1(postOpenCommits / commitCount * 100) : 0;
+    const commitsMissing = commitCount === 0;
+    const commitsTruncated = Boolean(pr.commitsTruncated);
+    if (commitsMissing) prsWithMissingCommits += 1;
+    if (commitsTruncated) prsWithTruncatedCommits += 1;
+    const classifiedCommits = buildCommits + postOpenCommits;
+    const commitChurnPct = classifiedCommits > 0 ? round1(postOpenCommits / classifiedCommits * 100) : null;
     const receipt = findReceipt(pr, options.usageReceipts);
     let turnFields;
-    if (receipt) {
+    if (receipt && receipt.buildTurns + receipt.postOpenTurns > 0) {
       usageReceiptsJoined += 1;
       const totalTurns = receipt.buildTurns + receipt.postOpenTurns;
-      const turnLandingTaxPct = totalTurns > 0 ? round1(receipt.postOpenTurns / totalTurns * 100) : 0;
+      const turnLandingTaxPct = round1(receipt.postOpenTurns / totalTurns * 100);
       turnTaxValues.push(turnLandingTaxPct);
       turnFields = {
         buildTurns: receipt.buildTurns,
@@ -29893,37 +30396,88 @@ function computeLandingTaxReport(options) {
       totalCommits: commitCount,
       buildCommits,
       postOpenCommits,
+      unclassifiedCommits,
       mergeMainCommits,
-      landingTaxPct,
+      commitChurnPct,
+      landingTaxPct: commitChurnPct,
+      commitsTruncated,
+      commitsMissing,
       ...turnFields ?? {}
     });
   }
-  const prTaxes = entries.map((entry) => entry.landingTaxPct);
-  const averageLandingTaxPct = entries.length > 0 ? round1(prTaxes.reduce((sum, pct) => sum + pct, 0) / entries.length) : 0;
+  const measuredChurns = entries.map((entry) => entry.commitChurnPct).filter((pct) => pct !== null);
+  const measuredPrCount = measuredChurns.length;
+  const averageCommitChurnPct = measuredPrCount > 0 ? round1(
+    measuredChurns.reduce((sum, pct) => sum + pct, 0) / measuredPrCount
+  ) : null;
+  const medianCommitChurnPct = median(measuredChurns);
   const averageTurnLandingTaxPct = turnTaxValues.length > 0 ? round1(
     turnTaxValues.reduce((sum, pct) => sum + pct, 0) / turnTaxValues.length
   ) : null;
+  const requestedPrLimit = options.requestedPrLimit ?? entries.length;
+  const pullsScanTruncated = Boolean(options.pullsScanTruncated);
+  const usageReceiptsStatus = entries.length === 0 || usageReceiptsJoined === 0 ? "none" : usageReceiptsJoined < entries.length ? "partial" : "complete";
+  const warnings = [];
+  if (pullsScanTruncated) {
+    warnings.push(
+      `PR scan reached the pagination cap after finding ${entries.length} of ${requestedPrLimit} requested PRs; older matching PRs were not scanned.`
+    );
+  }
+  if (prsWithTruncatedCommits > 0) {
+    warnings.push(
+      `${prsWithTruncatedCommits} PR(s) hit the GitHub commit pagination cap (up to 250 commits); commit churn for those PRs is partial.`
+    );
+  }
+  if (prsWithMissingCommits > 0) {
+    warnings.push(
+      `${prsWithMissingCommits} PR(s) returned no commit history and were excluded from commit churn averages.`
+    );
+  }
+  if (commitsWithMissingTimestamps > 0) {
+    warnings.push(
+      `${commitsWithMissingTimestamps} commit(s) lacked valid timestamps and were left unclassified.`
+    );
+  }
+  const dataQuality = {
+    requestedPrLimit,
+    pullsScanTruncated,
+    prsWithTruncatedCommits,
+    prsWithMissingCommits,
+    commitsWithMissingTimestamps,
+    usageReceiptsStatus,
+    warnings
+  };
+  const noticeParts = [
+    ...options.notice ? [options.notice] : [],
+    ...warnings
+  ];
+  const combinedNotice = noticeParts.length > 0 ? noticeParts.join(" ") : void 0;
   return {
+    metric: "commit-churn",
     source: options.source,
     repository: options.repository,
     checkedAt: options.checkedAt,
     prCount: entries.length,
+    measuredPrCount,
     totalCommits,
     buildCommits: totalBuildCommits,
     postOpenCommits: totalPostOpenCommits,
     mergeMainCommits: totalMergeMainCommits,
-    averageLandingTaxPct,
-    medianLandingTaxPct: median(prTaxes),
+    averageCommitChurnPct,
+    medianCommitChurnPct,
+    averageLandingTaxPct: averageCommitChurnPct,
+    medianLandingTaxPct: medianCommitChurnPct,
     usageReceiptsJoined,
     averageTurnLandingTaxPct,
     beforeAfter: computeBeforeAfter(entries),
     pullRequests: entries,
-    ...options.notice ? { notice: options.notice } : {}
+    dataQuality,
+    ...combinedNotice ? { notice: combinedNotice } : {}
   };
 }
 
 // server/src/server.ts
-var VERSION2 = "1.0.0";
+var VERSION2 = "1.0.1";
 function ok(data) {
   return {
     content: [{ type: "text", text: JSON.stringify(data, null, 1) }],
@@ -29944,37 +30498,32 @@ function mapGuardianOutcome(outcome, summaryInput) {
   if (outcome === "fixed") {
     return {
       kind: "fix-proposed",
-      summary: trimmed ? `[fixed] ${trimmed}` : "[fixed] Express fix PR opened.",
-      closeIssue: false
+      summary: trimmed ? `[fixed] ${trimmed}` : "[fixed] Express fix PR opened."
     };
   }
   if (outcome === "reverted") {
     return {
       kind: "fix-proposed",
-      summary: trimmed ? `[reverted] ${trimmed}` : "[reverted] Clean revert PR opened to restore trunk.",
-      closeIssue: false
+      summary: trimmed ? `[reverted] ${trimmed}` : "[reverted] Clean revert PR opened to restore trunk."
     };
   }
   if (outcome === "flake") {
     return {
       kind: "not-reproduced",
-      summary: trimmed ? `[flake] ${trimmed}` : "[flake] Confirmed transient failure; not reproduced on trunk.",
-      closeIssue: false
+      summary: trimmed ? `[flake] ${trimmed}` : "[flake] Confirmed transient failure; not reproduced on trunk."
     };
   }
-  return {
-    kind: "verified-green",
-    summary: trimmed || "Verified main branch green after remediation.",
-    closeIssue: true
-  };
+  throw new Error("Only repository reconciliation can verify recovery.");
 }
 function combineTrunkHealth(levels) {
+  if (levels.length === 0) return "unknown";
   if (levels.includes("broken")) return "broken";
   if (levels.includes("degraded")) return "degraded";
-  if (levels.includes("green")) return "green";
-  return "unknown";
+  if (levels.includes("unavailable")) return "unavailable";
+  if (levels.includes("unknown")) return "unknown";
+  return "green";
 }
-var outcomeEnum = _enum2(["fixed", "reverted", "flake", "verified-green"]);
+var outcomeEnum = _enum2(["fixed", "reverted", "flake"]);
 function createGuardianServer(deps) {
   const server = new McpServer({ name: "ci-guardian", version: VERSION2 });
   const localState = new LocalGuardianState(deps.dataDir);
@@ -29984,6 +30533,13 @@ function createGuardianServer(deps) {
     fetchImpl: deps.fetchImpl,
     now: deps.now
   });
+  function checkedRepository(raw) {
+    const repo = validateRepository(raw);
+    if (deps.allowedRepositories && !deps.allowedRepositories.some((value) => value.toLowerCase() === repo.toLowerCase())) {
+      throw new Error("The repository is outside the configured GitHub CLI connection.");
+    }
+    return repo;
+  }
   function resolveStore(repository, label) {
     if (deps.githubToken) {
       return {
@@ -30002,12 +30558,12 @@ function createGuardianServer(deps) {
   server.registerTool(
     "ci_guardian_status",
     {
-      description: "List open ci-incident/v1 episodes, active TTL-bounded claim leases, and main-branch trunk health for one or more repositories via GitHubIssueLeaseStore (or local state fallback when offline).",
+      description: 'List unresolved ci-incident/v1 episodes (default Plumb label "plumb:ci-incident"), active TTL-bounded claim leases, and main-branch trunk health verified strictly by canonical main push .github/workflows/ci.yml runs. Returns "unknown" when no canonical ci.yml evidence exists and "unavailable" on GitHub Actions API failure or offline local state.',
       inputSchema: object2({
         repository: string4().optional().describe("Single repository in owner/repo format"),
         repositories: array2(string4()).max(10).optional().describe("Multiple repositories in owner/repo format"),
         label: string4().max(100).optional().describe(
-          `GitHub tracking issue label (default "${DEFAULT_GITHUB_INCIDENT_LABEL}")`
+          `GitHub tracking issue label (default Plumb canonical label "${DEFAULT_GITHUB_INCIDENT_LABEL}")`
         ),
         includeResolved: boolean4().optional().describe("Include resolved episodes in the response")
       }),
@@ -30021,6 +30577,7 @@ function createGuardianServer(deps) {
       const localFile = localState.readLocalState();
       const rawRepos = requested.length > 0 ? requested : deps.defaultRepositories.length > 0 ? [...deps.defaultRepositories] : [...localFile.repositories ?? []];
       if (rawRepos.length === 0) {
+        const notice = 'No repository configured. Pass repository ("owner/repo") or set CI_GUARDIAN_REPOS.';
         const empty = {
           source: deps.githubToken ? "github" : "local",
           repositories: [],
@@ -30028,14 +30585,20 @@ function createGuardianServer(deps) {
           checkedAt: deps.now().toISOString(),
           workerId: deps.defaultWorkerId,
           episodes: [],
-          notice: 'No repository configured. Pass repository ("owner/repo") or set CI_GUARDIAN_REPOS.'
+          dataQuality: {
+            issuesTruncated: false,
+            runsTruncated: false,
+            healthVerifiedByCiYml: false,
+            warnings: [notice]
+          },
+          notice
         };
         return ok(empty);
       }
       const normalizedRepos = [];
       for (const raw of rawRepos) {
         try {
-          const valid = validateRepository(raw);
+          const valid = checkedRepository(raw);
           if (!normalizedRepos.includes(valid)) normalizedRepos.push(valid);
         } catch (error3) {
           return refused({
@@ -30047,16 +30610,24 @@ function createGuardianServer(deps) {
       if (deps.githubToken) {
         const allEpisodes2 = [];
         const healthLevels = [];
+        const warnings = [];
+        let issuesTruncated = false;
+        let runsTruncated = false;
+        let healthVerifiedByCiYml = true;
         try {
           for (const repo of normalizedRepos) {
             const result = await github.listEpisodes({
               repository: repo,
-              workerId: deps.defaultWorkerId,
+              ownsLease: (episode, token) => localState.getSavedLease(repo, episode)?.leaseToken === token,
               label,
               includeResolved
             });
             allEpisodes2.push(...result.episodes);
             healthLevels.push(result.trunkHealth);
+            if (result.issuesTruncated) issuesTruncated = true;
+            if (result.runsTruncated) runsTruncated = true;
+            if (!result.healthVerifiedByCiYml) healthVerifiedByCiYml = false;
+            warnings.push(...result.warnings);
           }
         } catch (error3) {
           return refused({
@@ -30070,7 +30641,14 @@ function createGuardianServer(deps) {
           trunkHealth: combineTrunkHealth(healthLevels),
           checkedAt: deps.now().toISOString(),
           workerId: deps.defaultWorkerId,
-          episodes: allEpisodes2
+          episodes: allEpisodes2,
+          dataQuality: {
+            issuesTruncated,
+            runsTruncated,
+            healthVerifiedByCiYml,
+            warnings
+          },
+          ...warnings.length > 0 ? { notice: warnings.join(" ") } : {}
         };
         return ok(report2);
       }
@@ -30088,14 +30666,17 @@ function createGuardianServer(deps) {
             episodeKey: incident.episodeKey,
             state: status.state,
             incident,
-            lease: status.lease ?? null,
+            lease: status.lease ? publicLease(status.lease) : null,
             outcome: status.outcome ?? null,
-            isMine: status.state === "claimed" && status.lease?.workerId === deps.defaultWorkerId
+            isMine: status.state === "claimed" && !!status.lease && localState.getSavedLease(repo, incident.episodeKey)?.leaseToken === status.lease.leaseToken
           });
         }
       }
       const unresolved = allEpisodes.filter((ep) => ep.state !== "resolved");
-      const trunkHealth = unresolved.length > 0 ? "broken" : "green";
+      const trunkHealth = unresolved.length > 0 ? unresolved.every(
+        (ep) => ep.outcome?.kind === "fix-proposed" || ep.outcome?.kind === "not-reproduced"
+      ) ? "degraded" : "broken" : "unavailable";
+      const offlineNotice = "Running in offline local state mode. Live canonical main push .github/workflows/ci.yml health is unavailable; configure github-cli.json for Station or GITHUB_TOKEN for standalone use.";
       const report = {
         source: "local",
         repositories: normalizedRepos,
@@ -30103,7 +30684,13 @@ function createGuardianServer(deps) {
         checkedAt: deps.now().toISOString(),
         workerId: deps.defaultWorkerId,
         episodes: allEpisodes,
-        notice: "Running in local state mode (GITHUB_TOKEN unset). Set GITHUB_TOKEN to read live GitHub issues."
+        dataQuality: {
+          issuesTruncated: false,
+          runsTruncated: false,
+          healthVerifiedByCiYml: false,
+          warnings: [offlineNotice]
+        },
+        notice: offlineNotice
       };
       return ok(report);
     }
@@ -30131,7 +30718,7 @@ function createGuardianServer(deps) {
     }) => {
       let repository;
       try {
-        repository = validateRepository(rawRepo);
+        repository = checkedRepository(rawRepo);
       } catch (error3) {
         const result = {
           refused: true,
@@ -30147,9 +30734,17 @@ function createGuardianServer(deps) {
       const resolvedWorkerKind = workerKind?.trim() || "local-station";
       const resolvedTtl = ttlSeconds ?? DEFAULT_LEASE_TTL_SECONDS;
       try {
-        const { store } = resolveStore(repository, label);
+        const { store, source } = resolveStore(repository, label);
+        const expectedIssueNumber = source === "github" ? (await store.status(episodeKey, deps.now())).issueNumber : void 0;
+        if (source === "github" && !expectedIssueNumber) {
+          throw new Error("A trusted GitHub tracking issue is required before claiming.");
+        }
+        if ([resolvedWorkerId, resolvedWorkerKind].some((value) => value.includes("<!-- plumb:"))) {
+          throw new Error("Worker names must not contain incident control markers.");
+        }
         const claim3 = await store.claim({
           episodeKey,
+          expectedIssueNumber,
           workerId: resolvedWorkerId,
           workerKind: resolvedWorkerKind,
           ttlSeconds: resolvedTtl,
@@ -30165,7 +30760,7 @@ function createGuardianServer(deps) {
             message,
             repository,
             episodeKey,
-            ...claim3.holder ? { holder: claim3.holder } : {}
+            ...claim3.holder ? { holder: publicLease(claim3.holder) } : {}
           };
           return refused(result2);
         }
@@ -30174,7 +30769,7 @@ function createGuardianServer(deps) {
           acquired: true,
           repository,
           episodeKey,
-          lease: claim3.lease
+          lease: publicLease(claim3.lease)
         };
         return ok(result);
       } catch (error3) {
@@ -30191,11 +30786,10 @@ function createGuardianServer(deps) {
   server.registerTool(
     "ci_guardian_release",
     {
-      description: "Release a claimed lease and optionally record a structured remediation outcome (fixed, reverted, flake, or verified-green). Automatically uses the locally saved lease token when leaseToken is omitted.",
+      description: "Release a claimed lease and optionally record a structured remediation outcome (fixed, reverted or flake). Requires a claim saved by this installation.",
       inputSchema: object2({
         repository: string4().describe("Repository in owner/repo format"),
         episodeKey: string4().min(1).max(256),
-        leaseToken: string4().min(1).max(256).optional(),
         outcome: outcomeEnum.optional(),
         summary: string4().max(4e3).optional(),
         prUrl: string4().url().optional(),
@@ -30207,7 +30801,6 @@ function createGuardianServer(deps) {
     async ({
       repository: rawRepo,
       episodeKey,
-      leaseToken,
       outcome,
       summary,
       prUrl,
@@ -30217,7 +30810,7 @@ function createGuardianServer(deps) {
     }) => {
       let repository;
       try {
-        repository = validateRepository(rawRepo);
+        repository = checkedRepository(rawRepo);
       } catch (error3) {
         const result = {
           refused: true,
@@ -30230,26 +30823,33 @@ function createGuardianServer(deps) {
         return refused(result);
       }
       const saved = localState.getSavedLease(repository, episodeKey);
-      const token = leaseToken?.trim() || saved?.leaseToken;
-      if (!token && !outcome) {
+      const token = saved?.leaseToken;
+      if (!token) {
         const result = {
           refused: true,
           released: false,
           reason: "missing-lease-token",
-          message: `No active local lease token found for ${episodeKey}. Pass leaseToken explicitly or claim the episode first.`,
+          message: `No active local lease token found for ${episodeKey}. Claim the episode on this installation first.`,
           repository,
           episodeKey
         };
         return refused(result);
       }
       try {
+        if ([summary, reason, prUrl].some((value) => value?.includes("<!-- plumb:"))) {
+          throw new Error("Worker text must not contain incident control markers.");
+        }
         const { store } = resolveStore(repository, label);
         let recordedOutcome;
         if (outcome) {
+          const current = await store.status(episodeKey, deps.now());
+          if (current.state !== "claimed" || current.lease?.leaseToken !== token) {
+            throw new Error("Recording an outcome requires the active lease token.");
+          }
           const mapped = mapGuardianOutcome(outcome, summary);
           recordedOutcome = await store.recordOutcome({
             episodeKey,
-            ...token ? { leaseToken: token } : {},
+            leaseToken: token,
             outcome: {
               kind: mapped.kind,
               summary: mapped.summary,
@@ -30257,42 +30857,36 @@ function createGuardianServer(deps) {
               ...fixSha ? { fixSha } : {},
               workerId: saved?.workerId ?? deps.defaultWorkerId
             },
-            closeIssue: mapped.closeIssue,
+            closeIssue: false,
             now: deps.now()
           });
         }
         let released = false;
-        if (token) {
-          if (outcome === "verified-green") {
-            released = true;
-          } else {
-            const releaseRes = await store.release({
-              episodeKey,
-              leaseToken: token,
-              reason: reason?.trim() || (outcome ? `outcome:${outcome}` : "released-by-operator"),
-              now: deps.now()
-            });
-            if (!releaseRes.released) {
-              if (!recordedOutcome) {
-                const result2 = {
-                  refused: true,
-                  released: false,
-                  reason: releaseRes.reason,
-                  message: `Could not release lease for ${episodeKey} (${releaseRes.reason}).`,
-                  repository,
-                  episodeKey
-                };
-                return refused(result2);
-              }
-              if (releaseRes.reason === "not-found") {
-                released = true;
-              }
-            } else {
-              released = true;
-            }
+        const releaseRes = await store.release({
+          episodeKey,
+          leaseToken: token,
+          reason: reason?.trim() || (outcome ? `outcome:${outcome}` : "released-by-operator"),
+          now: deps.now()
+        });
+        if (!releaseRes.released) {
+          if (!recordedOutcome) {
+            const result2 = {
+              refused: true,
+              released: false,
+              reason: releaseRes.reason,
+              message: `Could not release lease for ${episodeKey} (${releaseRes.reason}).`,
+              repository,
+              episodeKey
+            };
+            return refused(result2);
           }
-          localState.removeSavedLease(repository, episodeKey);
+          if (releaseRes.reason === "not-found") {
+            released = true;
+          }
+        } else {
+          released = true;
         }
+        localState.removeSavedLease(repository, episodeKey);
         const result = {
           released,
           outcomeRecorded: Boolean(recordedOutcome),
@@ -30318,21 +30912,18 @@ function createGuardianServer(deps) {
   server.registerTool(
     "ci_guardian_landing_tax",
     {
-      description: "Compute Landing Tax % across recent PRs: post-PR-open commits, merge-main churn, before/after trend delta, and optional Station usage receipt join for build vs post-open turns.",
+      description: "Measure PR commit churn (post-PR-open commits as a percentage of PR commits, plus merge-main churn and before/after trend delta) across recent PRs, with optional Station usage receipt join for build vs post-open agent turns. Reports commit churn (and optional agent turn counts), not token usage. Paginates PRs and PR commits and exposes missing or truncated data in dataQuality.",
       inputSchema: object2({
         repository: string4().describe("Repository in owner/repo format"),
         limit: number4().int().min(1).max(30).optional(),
-        state: _enum2(["closed", "open", "all"]).optional(),
-        usageReceiptsPath: string4().max(512).optional().describe(
-          "Optional path to Station usage receipts JSON (defaults to usage-receipts.json in PLUGIN_DATA when present)"
-        )
+        state: _enum2(["closed", "open", "all"]).optional()
       }),
       annotations: { readOnlyHint: true, openWorldHint: true }
     },
-    async ({ repository: rawRepo, limit, state, usageReceiptsPath }) => {
+    async ({ repository: rawRepo, limit, state }) => {
       let repository;
       try {
-        repository = validateRepository(rawRepo);
+        repository = checkedRepository(rawRepo);
       } catch (error3) {
         return refused({
           reason: "invalid-input",
@@ -30341,10 +30932,10 @@ function createGuardianServer(deps) {
       }
       const prLimit = limit ?? 10;
       const prState = state ?? "closed";
-      const usageReceipts = localState.readUsageReceipts(usageReceiptsPath);
+      const usageReceipts = localState.readUsageReceipts(repository);
       if (deps.githubToken) {
         try {
-          const pullRequests = await github.listPullRequestsWithCommits({
+          const { pullRequests, pullsScanTruncated } = await github.listPullRequestsWithCommits({
             repository,
             limit: prLimit,
             state: prState
@@ -30355,7 +30946,9 @@ function createGuardianServer(deps) {
               repository,
               pullRequests,
               usageReceipts,
-              checkedAt: deps.now().toISOString()
+              checkedAt: deps.now().toISOString(),
+              requestedPrLimit: prLimit,
+              pullsScanTruncated
             })
           );
         } catch (error3) {
@@ -30377,7 +30970,9 @@ function createGuardianServer(deps) {
           pullRequests: localPrs,
           usageReceipts,
           checkedAt: deps.now().toISOString(),
-          notice: "Computed from local state fixtures (GITHUB_TOKEN unset). Set GITHUB_TOKEN for live GitHub PR metrics."
+          requestedPrLimit: prLimit,
+          pullsScanTruncated: false,
+          notice: "Computed from local state fixtures. Connect GitHub CLI in Station or set GITHUB_TOKEN for standalone use."
         })
       );
     }
@@ -30385,9 +30980,10 @@ function createGuardianServer(deps) {
   return server;
 }
 function depsFromEnv(env = process.env) {
-  const dataDir = env.CI_GUARDIAN_DATA_DIR || env.PLUGIN_DATA || join2(homedir(), ".kontour", "ci-guardian");
-  const githubApiUrl = env.CI_GUARDIAN_GITHUB_API_URL || "https://api.github.com";
-  const githubToken = env.GITHUB_TOKEN?.trim() || env.GH_TOKEN?.trim() || void 0;
+  const dataDir = env.PLUGIN_DATA || env.CI_GUARDIAN_DATA_DIR || join3(homedir(), ".kontour", "ci-guardian");
+  const connection = env.PLUGIN_DATA ? readConnection(env.PLUGIN_DATA) : void 0;
+  const githubApiUrl = env.PLUGIN_DATA ? "https://api.github.com" : env.CI_GUARDIAN_GITHUB_API_URL || "https://api.github.com";
+  const githubToken = env.PLUGIN_DATA ? connection?.token : env.GITHUB_TOKEN?.trim() || env.GH_TOKEN?.trim() || void 0;
   const defaultRepositories = (env.CI_GUARDIAN_REPOS ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
   const defaultWorkerId = env.CI_GUARDIAN_WORKER_ID?.trim() || `station-${hostname().replace(/[^A-Za-z0-9._-]/g, "-")}`;
   const fixedNow = env.CI_GUARDIAN_TEST_NOW ? Date.parse(env.CI_GUARDIAN_TEST_NOW) : Number.NaN;
@@ -30396,7 +30992,8 @@ function depsFromEnv(env = process.env) {
     dataDir,
     githubApiUrl,
     githubToken,
-    defaultRepositories,
+    allowedRepositories: connection?.repositories,
+    defaultRepositories: connection?.repositories ?? defaultRepositories,
     defaultWorkerId,
     fetchImpl: globalThis.fetch,
     now

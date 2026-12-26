@@ -10,9 +10,11 @@ import {
 import { McpServer } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import * as z from 'zod/v4';
+import { readConnection } from './connection.js';
 import { GuardianGitHubClient } from './github.js';
 import { computeLandingTaxReport } from './landing-tax.js';
 import { LocalGuardianState, validateRepository } from './store.js';
+import { publicLease } from './types.js';
 import type {
   EpisodeStatusView,
   GuardianClaimResult,
@@ -22,12 +24,13 @@ import type {
   TrunkHealth,
 } from './types.js';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 
 export interface GuardianServerDeps {
   readonly dataDir: string;
   readonly githubApiUrl: string;
   readonly githubToken?: string;
+  readonly allowedRepositories?: readonly string[];
   readonly defaultRepositories: readonly string[];
   readonly defaultWorkerId: string;
   readonly fetchImpl: typeof globalThis.fetch;
@@ -62,7 +65,6 @@ function mapGuardianOutcome(
 ): {
   readonly kind: IncidentOutcomeKind;
   readonly summary: string;
-  readonly closeIssue: boolean;
 } {
   const trimmed = summaryInput?.trim();
   if (outcome === 'fixed') {
@@ -71,7 +73,6 @@ function mapGuardianOutcome(
       summary: trimmed
         ? `[fixed] ${trimmed}`
         : '[fixed] Express fix PR opened.',
-      closeIssue: false,
     };
   }
   if (outcome === 'reverted') {
@@ -80,7 +81,6 @@ function mapGuardianOutcome(
       summary: trimmed
         ? `[reverted] ${trimmed}`
         : '[reverted] Clean revert PR opened to restore trunk.',
-      closeIssue: false,
     };
   }
   if (outcome === 'flake') {
@@ -89,24 +89,21 @@ function mapGuardianOutcome(
       summary: trimmed
         ? `[flake] ${trimmed}`
         : '[flake] Confirmed transient failure; not reproduced on trunk.',
-      closeIssue: false,
     };
   }
-  return {
-    kind: 'verified-green',
-    summary: trimmed || 'Verified main branch green after remediation.',
-    closeIssue: true,
-  };
+  throw new Error('Only repository reconciliation can verify recovery.');
 }
 
 function combineTrunkHealth(levels: readonly TrunkHealth[]): TrunkHealth {
+  if (levels.length === 0) return 'unknown';
   if (levels.includes('broken')) return 'broken';
   if (levels.includes('degraded')) return 'degraded';
-  if (levels.includes('green')) return 'green';
-  return 'unknown';
+  if (levels.includes('unavailable')) return 'unavailable';
+  if (levels.includes('unknown')) return 'unknown';
+  return 'green';
 }
 
-const outcomeEnum = z.enum(['fixed', 'reverted', 'flake', 'verified-green']);
+const outcomeEnum = z.enum(['fixed', 'reverted', 'flake']);
 
 export function createGuardianServer(deps: GuardianServerDeps): McpServer {
   const server = new McpServer({ name: 'ci-guardian', version: VERSION });
@@ -117,6 +114,14 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
     fetchImpl: deps.fetchImpl,
     now: deps.now,
   });
+
+  function checkedRepository(raw: string) {
+    const repo = validateRepository(raw);
+    if (deps.allowedRepositories && !deps.allowedRepositories.some(value => value.toLowerCase() === repo.toLowerCase())) {
+      throw new Error('The repository is outside the configured GitHub CLI connection.');
+    }
+    return repo;
+  }
 
   function resolveStore(
     repository: string,
@@ -144,7 +149,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
     'ci_guardian_status',
     {
       description:
-        'List open ci-incident/v1 episodes, active TTL-bounded claim leases, and main-branch trunk health for one or more repositories via GitHubIssueLeaseStore (or local state fallback when offline).',
+        'List unresolved ci-incident/v1 episodes (default Plumb label "plumb:ci-incident"), active TTL-bounded claim leases, and main-branch trunk health verified strictly by canonical main push .github/workflows/ci.yml runs. Returns "unknown" when no canonical ci.yml evidence exists and "unavailable" on GitHub Actions API failure or offline local state.',
       inputSchema: z.object({
         repository: z
           .string()
@@ -160,7 +165,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
           .max(100)
           .optional()
           .describe(
-            `GitHub tracking issue label (default "${DEFAULT_GITHUB_INCIDENT_LABEL}")`,
+            `GitHub tracking issue label (default Plumb canonical label "${DEFAULT_GITHUB_INCIDENT_LABEL}")`,
           ),
         includeResolved: z
           .boolean()
@@ -183,6 +188,8 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
             : [...(localFile.repositories ?? [])];
 
       if (rawRepos.length === 0) {
+        const notice =
+          'No repository configured. Pass repository ("owner/repo") or set CI_GUARDIAN_REPOS.';
         const empty: GuardianStatusReport = {
           source: deps.githubToken ? 'github' : 'local',
           repositories: [],
@@ -190,8 +197,13 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
           checkedAt: deps.now().toISOString(),
           workerId: deps.defaultWorkerId,
           episodes: [],
-          notice:
-            'No repository configured. Pass repository ("owner/repo") or set CI_GUARDIAN_REPOS.',
+          dataQuality: {
+            issuesTruncated: false,
+            runsTruncated: false,
+            healthVerifiedByCiYml: false,
+            warnings: [notice],
+          },
+          notice,
         };
         return ok(empty);
       }
@@ -199,7 +211,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
       const normalizedRepos: string[] = [];
       for (const raw of rawRepos) {
         try {
-          const valid = validateRepository(raw);
+          const valid = checkedRepository(raw);
           if (!normalizedRepos.includes(valid)) normalizedRepos.push(valid);
         } catch (error) {
           return refused({
@@ -212,16 +224,24 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
       if (deps.githubToken) {
         const allEpisodes: EpisodeStatusView[] = [];
         const healthLevels: TrunkHealth[] = [];
+        const warnings: string[] = [];
+        let issuesTruncated = false;
+        let runsTruncated = false;
+        let healthVerifiedByCiYml = true;
         try {
           for (const repo of normalizedRepos) {
             const result = await github.listEpisodes({
               repository: repo,
-              workerId: deps.defaultWorkerId,
+              ownsLease: (episode, token) => localState.getSavedLease(repo, episode)?.leaseToken === token,
               label,
               includeResolved,
             });
             allEpisodes.push(...result.episodes);
             healthLevels.push(result.trunkHealth);
+            if (result.issuesTruncated) issuesTruncated = true;
+            if (result.runsTruncated) runsTruncated = true;
+            if (!result.healthVerifiedByCiYml) healthVerifiedByCiYml = false;
+            warnings.push(...result.warnings);
           }
         } catch (error) {
           return refused({
@@ -237,6 +257,13 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
           checkedAt: deps.now().toISOString(),
           workerId: deps.defaultWorkerId,
           episodes: allEpisodes,
+          dataQuality: {
+            issuesTruncated,
+            runsTruncated,
+            healthVerifiedByCiYml,
+            warnings,
+          },
+          ...(warnings.length > 0 ? { notice: warnings.join(' ') } : {}),
         };
         return ok(report);
       }
@@ -256,18 +283,28 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
             episodeKey: incident.episodeKey,
             state: status.state,
             incident,
-            lease: status.lease ?? null,
+            lease: status.lease ? publicLease(status.lease) : null,
             outcome: status.outcome ?? null,
             isMine:
               status.state === 'claimed' &&
-              status.lease?.workerId === deps.defaultWorkerId,
+              !!status.lease && localState.getSavedLease(repo, incident.episodeKey)?.leaseToken === status.lease.leaseToken,
           });
         }
       }
 
       const unresolved = allEpisodes.filter((ep) => ep.state !== 'resolved');
       const trunkHealth: TrunkHealth =
-        unresolved.length > 0 ? 'broken' : 'green';
+        unresolved.length > 0
+          ? unresolved.every(
+              (ep) =>
+                ep.outcome?.kind === 'fix-proposed' ||
+                ep.outcome?.kind === 'not-reproduced',
+            )
+            ? 'degraded'
+            : 'broken'
+          : 'unavailable';
+      const offlineNotice =
+        'Running in offline local state mode. Live canonical main push .github/workflows/ci.yml health is unavailable; configure github-cli.json for Station or GITHUB_TOKEN for standalone use.';
       const report: GuardianStatusReport = {
         source: 'local',
         repositories: normalizedRepos,
@@ -275,8 +312,13 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
         checkedAt: deps.now().toISOString(),
         workerId: deps.defaultWorkerId,
         episodes: allEpisodes,
-        notice:
-          'Running in local state mode (GITHUB_TOKEN unset). Set GITHUB_TOKEN to read live GitHub issues.',
+        dataQuality: {
+          issuesTruncated: false,
+          runsTruncated: false,
+          healthVerifiedByCiYml: false,
+          warnings: [offlineNotice],
+        },
+        notice: offlineNotice,
       };
       return ok(report);
     },
@@ -311,7 +353,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
     }) => {
       let repository: string;
       try {
-        repository = validateRepository(rawRepo);
+        repository = checkedRepository(rawRepo);
       } catch (error) {
         const result: GuardianClaimResult = {
           refused: true,
@@ -329,9 +371,19 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
       const resolvedTtl = ttlSeconds ?? DEFAULT_LEASE_TTL_SECONDS;
 
       try {
-        const { store } = resolveStore(repository, label);
+        const { store, source } = resolveStore(repository, label);
+        const expectedIssueNumber = source === 'github'
+          ? (await store.status(episodeKey, deps.now())).issueNumber
+          : undefined;
+        if (source === 'github' && !expectedIssueNumber) {
+          throw new Error('A trusted GitHub tracking issue is required before claiming.');
+        }
+        if ([resolvedWorkerId, resolvedWorkerKind].some(value => value.includes('<!-- plumb:'))) {
+          throw new Error('Worker names must not contain incident control markers.');
+        }
         const claim = await store.claim({
           episodeKey,
+          expectedIssueNumber,
           workerId: resolvedWorkerId,
           workerKind: resolvedWorkerKind,
           ttlSeconds: resolvedTtl,
@@ -353,7 +405,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
             message,
             repository,
             episodeKey,
-            ...(claim.holder ? { holder: claim.holder } : {}),
+            ...(claim.holder ? { holder: publicLease(claim.holder) } : {}),
           };
           return refused(result);
         }
@@ -363,7 +415,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
           acquired: true,
           repository,
           episodeKey,
-          lease: claim.lease,
+          lease: publicLease(claim.lease),
         };
         return ok(result);
       } catch (error) {
@@ -382,11 +434,10 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
     'ci_guardian_release',
     {
       description:
-        'Release a claimed lease and optionally record a structured remediation outcome (fixed, reverted, flake, or verified-green). Automatically uses the locally saved lease token when leaseToken is omitted.',
+        'Release a claimed lease and optionally record a structured remediation outcome (fixed, reverted or flake). Requires a claim saved by this installation.',
       inputSchema: z.object({
         repository: z.string().describe('Repository in owner/repo format'),
         episodeKey: z.string().min(1).max(256),
-        leaseToken: z.string().min(1).max(256).optional(),
         outcome: outcomeEnum.optional(),
         summary: z.string().max(4000).optional(),
         prUrl: z.string().url().optional(),
@@ -398,7 +449,6 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
     async ({
       repository: rawRepo,
       episodeKey,
-      leaseToken,
       outcome,
       summary,
       prUrl,
@@ -408,7 +458,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
     }) => {
       let repository: string;
       try {
-        repository = validateRepository(rawRepo);
+        repository = checkedRepository(rawRepo);
       } catch (error) {
         const result: GuardianReleaseResult = {
           refused: true,
@@ -422,14 +472,14 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
       }
 
       const saved = localState.getSavedLease(repository, episodeKey);
-      const token = leaseToken?.trim() || saved?.leaseToken;
+      const token = saved?.leaseToken;
 
-      if (!token && !outcome) {
+      if (!token) {
         const result: GuardianReleaseResult = {
           refused: true,
           released: false,
           reason: 'missing-lease-token',
-          message: `No active local lease token found for ${episodeKey}. Pass leaseToken explicitly or claim the episode first.`,
+          message: `No active local lease token found for ${episodeKey}. Claim the episode on this installation first.`,
           repository,
           episodeKey,
         };
@@ -437,16 +487,23 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
       }
 
       try {
+        if ([summary, reason, prUrl].some(value => value?.includes('<!-- plumb:'))) {
+          throw new Error('Worker text must not contain incident control markers.');
+        }
         const { store } = resolveStore(repository, label);
         let recordedOutcome:
           | Awaited<ReturnType<IncidentLeaseStore['recordOutcome']>>
           | undefined;
 
         if (outcome) {
+          const current = await store.status(episodeKey, deps.now());
+          if (current.state !== 'claimed' || current.lease?.leaseToken !== token) {
+            throw new Error('Recording an outcome requires the active lease token.');
+          }
           const mapped = mapGuardianOutcome(outcome, summary);
           recordedOutcome = await store.recordOutcome({
             episodeKey,
-            ...(token ? { leaseToken: token } : {}),
+            leaseToken: token,
             outcome: {
               kind: mapped.kind,
               summary: mapped.summary,
@@ -454,47 +511,40 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
               ...(fixSha ? { fixSha } : {}),
               workerId: saved?.workerId ?? deps.defaultWorkerId,
             },
-            closeIssue: mapped.closeIssue,
+            closeIssue: false,
             now: deps.now(),
           });
         }
 
         let released = false;
-        if (token) {
-          if (outcome === 'verified-green') {
-            // Plumb clears active leases when verified-green is recorded.
-            released = true;
-          } else {
-            const releaseRes = await store.release({
+        const releaseRes = await store.release({
+          episodeKey,
+          leaseToken: token,
+          reason:
+            reason?.trim() ||
+            (outcome ? `outcome:${outcome}` : 'released-by-operator'),
+          now: deps.now(),
+        });
+        if (!releaseRes.released) {
+          if (!recordedOutcome) {
+            const result: GuardianReleaseResult = {
+              refused: true,
+              released: false,
+              reason: releaseRes.reason,
+              message: `Could not release lease for ${episodeKey} (${releaseRes.reason}).`,
+              repository,
               episodeKey,
-              leaseToken: token,
-              reason:
-                reason?.trim() ||
-                (outcome ? `outcome:${outcome}` : 'released-by-operator'),
-              now: deps.now(),
-            });
-            if (!releaseRes.released) {
-              if (!recordedOutcome) {
-                const result: GuardianReleaseResult = {
-                  refused: true,
-                  released: false,
-                  reason: releaseRes.reason,
-                  message: `Could not release lease for ${episodeKey} (${releaseRes.reason}).`,
-                  repository,
-                  episodeKey,
-                };
-                return refused(result);
-              }
-              // FileIncidentLeaseStore clears the matching lease during recordOutcome.
-              if (releaseRes.reason === 'not-found') {
-                released = true;
-              }
-            } else {
-              released = true;
-            }
+            };
+            return refused(result);
           }
-          localState.removeSavedLease(repository, episodeKey);
+          // FileIncidentLeaseStore clears the matching lease during recordOutcome.
+          if (releaseRes.reason === 'not-found') {
+            released = true;
+          }
+        } else {
+          released = true;
         }
+        localState.removeSavedLease(repository, episodeKey);
 
         const result: GuardianReleaseResult = {
           released,
@@ -525,25 +575,18 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
     'ci_guardian_landing_tax',
     {
       description:
-        'Compute Landing Tax % across recent PRs: post-PR-open commits, merge-main churn, before/after trend delta, and optional Station usage receipt join for build vs post-open turns.',
+        'Measure PR commit churn (post-PR-open commits as a percentage of PR commits, plus merge-main churn and before/after trend delta) across recent PRs, with optional Station usage receipt join for build vs post-open agent turns. Reports commit churn (and optional agent turn counts), not token usage. Paginates PRs and PR commits and exposes missing or truncated data in dataQuality.',
       inputSchema: z.object({
         repository: z.string().describe('Repository in owner/repo format'),
         limit: z.number().int().min(1).max(30).optional(),
         state: z.enum(['closed', 'open', 'all']).optional(),
-        usageReceiptsPath: z
-          .string()
-          .max(512)
-          .optional()
-          .describe(
-            'Optional path to Station usage receipts JSON (defaults to usage-receipts.json in PLUGIN_DATA when present)',
-          ),
       }),
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async ({ repository: rawRepo, limit, state, usageReceiptsPath }) => {
+    async ({ repository: rawRepo, limit, state }) => {
       let repository: string;
       try {
-        repository = validateRepository(rawRepo);
+        repository = checkedRepository(rawRepo);
       } catch (error) {
         return refused({
           reason: 'invalid-input',
@@ -553,15 +596,16 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
 
       const prLimit = limit ?? 10;
       const prState = state ?? 'closed';
-      const usageReceipts = localState.readUsageReceipts(usageReceiptsPath);
+      const usageReceipts = localState.readUsageReceipts(repository);
 
       if (deps.githubToken) {
         try {
-          const pullRequests = await github.listPullRequestsWithCommits({
-            repository,
-            limit: prLimit,
-            state: prState,
-          });
+          const { pullRequests, pullsScanTruncated } =
+            await github.listPullRequestsWithCommits({
+              repository,
+              limit: prLimit,
+              state: prState,
+            });
           return ok(
             computeLandingTaxReport({
               source: 'github',
@@ -569,6 +613,8 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
               pullRequests,
               usageReceipts,
               checkedAt: deps.now().toISOString(),
+              requestedPrLimit: prLimit,
+              pullsScanTruncated,
             }),
           );
         } catch (error) {
@@ -591,8 +637,10 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
           pullRequests: localPrs,
           usageReceipts,
           checkedAt: deps.now().toISOString(),
+          requestedPrLimit: prLimit,
+          pullsScanTruncated: false,
           notice:
-            'Computed from local state fixtures (GITHUB_TOKEN unset). Set GITHUB_TOKEN for live GitHub PR metrics.',
+            'Computed from local state fixtures. Connect GitHub CLI in Station or set GITHUB_TOKEN for standalone use.',
         }),
       );
     },
@@ -605,12 +653,13 @@ export function depsFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): GuardianServerDeps {
   const dataDir =
-    env.CI_GUARDIAN_DATA_DIR ||
     env.PLUGIN_DATA ||
+    env.CI_GUARDIAN_DATA_DIR ||
     join(homedir(), '.kontour', 'ci-guardian');
-  const githubApiUrl =
+  const connection = env.PLUGIN_DATA ? readConnection(env.PLUGIN_DATA) : undefined;
+  const githubApiUrl = env.PLUGIN_DATA ? 'https://api.github.com' :
     env.CI_GUARDIAN_GITHUB_API_URL || 'https://api.github.com';
-  const githubToken =
+  const githubToken = env.PLUGIN_DATA ? connection?.token :
     env.GITHUB_TOKEN?.trim() || env.GH_TOKEN?.trim() || undefined;
   const defaultRepositories = (env.CI_GUARDIAN_REPOS ?? '')
     .split(',')
@@ -630,7 +679,8 @@ export function depsFromEnv(
     dataDir,
     githubApiUrl,
     githubToken,
-    defaultRepositories,
+    allowedRepositories: connection?.repositories,
+    defaultRepositories: connection?.repositories ?? defaultRepositories,
     defaultWorkerId,
     fetchImpl: globalThis.fetch,
     now,

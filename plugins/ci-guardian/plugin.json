@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "ci-guardian",
-  "version": "1.0.0",
-  "description": "Monitor main-branch CI health, claim TTL-bounded ci-incident/v1 worker leases with @kontourai/plumb, coordinate triage and remediation, and measure Landing Tax % efficiency.",
+  "version": "1.0.1",
+  "description": "Monitor main-branch CI health, claim TTL-bounded ci-incident/v1 worker leases with @kontourai/plumb, coordinate triage and remediation, and measure PR commit churn.",
   "license": "Apache-2.0",
   "keywords": [
     "ci",
@@ -33,13 +33,6 @@
           "title": "Default repository",
           "type": "string",
           "description": "GitHub repository in owner/repo format to inspect by default."
-        }
-      ],
-      "secretReferences": [
-        {
-          "key": "GITHUB_TOKEN",
-          "title": "GitHub token",
-          "description": "Optional token with repo and issues scope for GitHubIssueLeaseStore and PR Landing Tax queries."
         }
       ],
       "agents": [

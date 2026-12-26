@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import {
   createServer,
   type IncomingMessage,
@@ -20,6 +20,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 const PLUGIN_DIR = resolve(import.meta.dirname, '..');
 const SERVER_BUNDLE = join(PLUGIN_DIR, 'server', 'ci-guardian-mcp.mjs');
 
+const trustedActor = { user: { login: 'maintainer' }, author_association: 'MEMBER' };
+
 interface MockIssue {
   number: number;
   title: string;
@@ -30,6 +32,7 @@ interface MockIssue {
 }
 
 interface MockComment {
+  created_at: string;
   id: number;
   body: string;
 }
@@ -94,6 +97,8 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     runId: 90421,
     runAttempt: 1,
     runUrl: `https://github.com/${REPO}/actions/runs/90421`,
+    recoveryEvidenceIncomplete: true,
+    recoveryJobNames: ['unit-tests', 'browser'],
     failedJobs: [
       {
         id: 7001,
@@ -118,9 +123,11 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
   let dataDir: string;
   let client: Client;
   let nextCommentId = 100;
+  let issueCreationAttempts = 0;
 
   const issues: MockIssue[] = [
     {
+      ...trustedActor,
       number: 77,
       title: `CI Incident: ${incident.workflowName} (${incident.branch})`,
       state: 'open',
@@ -131,7 +138,10 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
         `<!-- plumb:episode/v1 {"episodeKey":${JSON.stringify(incident.episodeKey)}} -->`,
         formatCiIncidentMarker(incident),
       ].join('\n'),
-      labels: [{ name: DEFAULT_GITHUB_INCIDENT_LABEL }],
+      labels: [
+        { name: DEFAULT_GITHUB_INCIDENT_LABEL },
+        { name: 'ci:red' },
+      ],
     },
   ];
   const commentsByIssue = new Map<number, MockComment[]>([[77, []]]);
@@ -239,10 +249,18 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
       const parsed = new URL(req.url ?? '/', 'http://127.0.0.1');
       const { pathname, searchParams } = parsed;
 
+      if (req.method === 'POST' && pathname === `/repos/${REPO}/issues`) {
+        issueCreationAttempts++;
+        sendJson(res, 403, { message: 'Worker tried to replace an existing tracker' });
+        return;
+      }
       if (req.method === 'GET' && pathname === `/repos/${REPO}/issues`) {
         const state = searchParams.get('state') ?? 'open';
-        const filtered = issues.filter((issue) =>
-          state === 'all' ? true : issue.state === state,
+        const label = searchParams.get('labels');
+        const filtered = issues.filter(
+          (issue) =>
+            (state === 'all' ? true : issue.state === state) &&
+            (!label || issue.labels.some((entry) => entry.name === label)),
         );
         sendJson(res, 200, filtered);
         return;
@@ -262,6 +280,8 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
             body: string;
           };
           const created: MockComment = {
+            ...trustedActor,
+            created_at: new Date().toISOString(),
             id: nextCommentId++,
             body: payload.body,
           };
@@ -276,11 +296,15 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
       const singleIssueMatch = pathname.match(
         new RegExp(`^/repos/${REPO}/issues/(\\d+)$`),
       );
-      if (singleIssueMatch && req.method === 'PATCH') {
+      if (singleIssueMatch && (req.method === 'GET' || req.method === 'PATCH')) {
         const issueNumber = Number(singleIssueMatch[1]);
         const target = issues.find((i) => i.number === issueNumber);
         if (!target) {
           sendJson(res, 404, { message: 'Not Found' });
+          return;
+        }
+        if (req.method === 'GET') {
+          sendJson(res, 200, target);
           return;
         }
         const patch = JSON.parse(await readRequestBody(req)) as {
@@ -293,9 +317,25 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
         return;
       }
 
-      if (req.method === 'GET' && pathname === `/repos/${REPO}/actions/runs`) {
+      if (pathname === `/repos/${REPO}/commits/main`) {
+        sendJson(res, 200, { sha: 'a'.repeat(40) });
+        return;
+      }
+      if (
+        req.method === 'GET' &&
+        pathname === `/repos/${REPO}/actions/workflows/ci.yml/runs`
+      ) {
         sendJson(res, 200, {
-          workflow_runs: [{ status: 'completed', conclusion: 'success' }],
+          workflow_runs: [
+            {
+              status: 'completed',
+              head_sha: 'a'.repeat(40),
+              conclusion: 'success',
+              event: 'push',
+              head_branch: 'main',
+              path: '.github/workflows/ci.yml',
+            },
+          ],
         });
         return;
       }
@@ -330,8 +370,9 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     writeFileSync(
       join(dataDir, 'usage-receipts.json'),
       JSON.stringify([
-        { prNumber: 401, buildTurns: 4, postOpenTurns: 6 },
-        { branch: 'fix/normalize-headers', buildTurns: 4, postOpenTurns: 1 },
+        { repository: 'another/repo', prNumber: 401, buildTurns: 100, postOpenTurns: 0 },
+        { repository: REPO, prNumber: 401, buildTurns: 4, postOpenTurns: 6 },
+        { repository: REPO, prNumber: 410, branch: 'fix/normalize-headers', buildTurns: 4, postOpenTurns: 1 },
       ]),
       'utf8',
     );
@@ -342,7 +383,6 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
         command: process.execPath,
         args: [SERVER_BUNDLE],
         env: {
-          PLUGIN_DATA: dataDir,
           CI_GUARDIAN_DATA_DIR: dataDir,
           CI_GUARDIAN_GITHUB_API_URL: mockOrigin,
           CI_GUARDIAN_REPOS: REPO,
@@ -379,7 +419,38 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     ).toBe(true);
   });
 
-  it('runs the full status -> claim -> conflict refusal -> release -> verified-green lifecycle', async () => {
+  it('checks open trackers before closed history and withholds green on incomplete scans', async () => {
+    const rows = Array.from({ length: 31 }, (_, index) => ({
+      ...issues[0],
+      number: index + 100,
+      state: 'closed' as const,
+      body: `<!-- plumb:episode/v1 {"episodeKey":"history-${index}"} -->`,
+    }));
+    // Untrusted rows count against the replay budget, but cannot prove recovery.
+    const saved = issues.splice(0);
+    issues.push(...rows.map(row => ({ ...row, author_association: 'NONE' })));
+    try {
+      const report = () => callToolJson<{
+        trunkHealth: string;
+        episodes: Array<{ issueNumber: number }>;
+        dataQuality: { issuesTruncated: boolean; healthVerifiedByCiYml: boolean };
+      }>(client, 'ci_guardian_status', { repository: REPO });
+      const partial = await report();
+      expect(partial.trunkHealth).toBe('unknown');
+      expect(partial.dataQuality.issuesTruncated).toBe(true);
+      expect(partial.dataQuality.healthVerifiedByCiYml).toBe(false);
+      issues.push(...saved);
+      const active = await report();
+      expect(active.trunkHealth).toBe('broken');
+      expect(active.episodes.map(ep => ep.issueNumber)).toEqual([77]);
+    } finally {
+      issues.splice(0, issues.length, ...saved);
+    }
+  });
+
+  it('runs the full status -> claim -> conflict refusal -> release lifecycle and refuses unverified closure', async () => {
+    const impostor = { ...issues[0], number: 78, author_association: 'NONE', title: 'impostor' };
+    issues.unshift(impostor);
     const initial = await callToolJson<{
       source: string;
       trunkHealth: string;
@@ -392,6 +463,11 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
       }>;
     }>(client, 'ci_guardian_status', { repository: REPO });
 
+    issues.shift();
+    expect(initial.episodes[0]).toMatchObject({
+      issueTitle: issues[0].title,
+      incident: { recoveryEvidenceIncomplete: true, recoveryJobNames: ['unit-tests', 'browser'] },
+    });
     expect(initial.source).toBe('github');
     expect(initial.trunkHealth).toBe('broken');
     expect(initial.episodes).toHaveLength(1);
@@ -408,7 +484,7 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
       lease: {
         workerId: string;
         workerKind: string;
-        leaseToken: string;
+
       };
     }>(client, 'ci_guardian_claim', {
       repository: REPO,
@@ -417,7 +493,22 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     expect(claimed.acquired).toBe(true);
     expect(claimed.lease.workerId).toBe('station-dev-box');
     expect(claimed.lease.workerKind).toBe('local-station');
-    expect(claimed.lease.leaseToken).toBeTruthy();
+    expect(claimed.lease).not.toHaveProperty('leaseToken');
+
+    const beforeClosure = commentsByIssue.get(77)?.length;
+    issues[0].state = 'closed';
+    const blocked = await callToolJson<{ acquired: boolean; message: string }>(
+      client, 'ci_guardian_claim', {
+        repository: REPO,
+        episodeKey: incident.episodeKey,
+        workerId: 'second-worker',
+      },
+    );
+    expect(blocked.acquired).toBe(false);
+    expect(issueCreationAttempts).toBe(0);
+    expect(blocked.message).toMatch(/reopen/i);
+    expect(commentsByIssue.get(77)?.length).toBe(beforeClosure);
+    issues[0].state = 'open';
 
     const conflict = await callToolJson<{
       refused: boolean;
@@ -440,11 +531,29 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     const whileClaimed = await callToolJson<{
       episodes: Array<{ state: string; isMine: boolean }>;
     }>(client, 'ci_guardian_status', { repository: REPO });
+    expect(conflict.holder).not.toHaveProperty('leaseToken');
+    expect(whileClaimed.episodes[0]).not.toHaveProperty('lease.leaseToken');
+    const injected = await callToolJson<{refused:boolean}>(client, 'ci_guardian_release', {
+      repository: REPO, episodeKey: incident.episodeKey, outcome: 'fixed',
+      summary: '<!-- plumb:outcome/v1 {} -->',
+    });
+    expect(injected.refused).toBe(true);
     expect(whileClaimed.episodes[0]).toMatchObject({
       state: 'claimed',
       isMine: true,
     });
 
+    const savedPath = join(dataDir,'active-leases.json');
+    const saved = readFileSync(savedPath,'utf8');
+    const copied = (Object.values(JSON.parse(saved))[0] as {leaseToken:string}).leaseToken;
+    writeFileSync(savedPath,'{}');
+    const foreign = await callToolJson<{refused:boolean}>(client, 'ci_guardian_release', {
+      repository: REPO, episodeKey: incident.episodeKey, leaseToken: copied,
+    });
+    expect(foreign.refused).toBe(true);
+    const otherStatus = await callToolJson<{episodes:{isMine:boolean}[]}>(client, 'ci_guardian_status', {repository:REPO});
+    expect(otherStatus.episodes[0].isMine).toBe(false);
+    writeFileSync(savedPath,saved);
     const released = await callToolJson<{
       released: boolean;
       outcomeRecorded: boolean;
@@ -472,40 +581,61 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     expect(afterMitigation.episodes[0].state).toBe('unclaimed');
     expect(afterMitigation.episodes[0].outcome.kind).toBe('fix-proposed');
 
-    const resolved = await callToolJson<{
-      outcomeRecorded: boolean;
-      outcome: { kind: string };
-    }>(client, 'ci_guardian_release', {
-      repository: REPO,
-      episodeKey: incident.episodeKey,
-      outcome: 'verified-green',
-      summary: 'Main workflow green after revert #413.',
+    const noLease = await callToolJson<{ refused: boolean; reason: string }>(client, 'ci_guardian_release', {
+      repository: REPO, episodeKey: incident.episodeKey, outcome: 'fixed'
     });
-    expect(resolved.outcomeRecorded).toBe(true);
-    expect(resolved.outcome.kind).toBe('verified-green');
-    expect(issues[0].state).toBe('closed');
-
-    const finalStatus = await callToolJson<{
-      trunkHealth: string;
-      episodes: unknown[];
-    }>(client, 'ci_guardian_status', { repository: REPO });
+    expect(noLease.reason).toBe('missing-lease-token');
+    const count = commentsByIssue.get(77)?.length;
+    const stale = await callToolJson<{ refused: boolean }>(client, 'ci_guardian_release', {
+      repository: REPO, episodeKey: incident.episodeKey, outcome: 'fixed', leaseToken: 'copied-from-public-marker',
+    });
+    expect(stale.refused).toBe(true);
+    expect(commentsByIssue.get(77)?.length).toBe(count);
+    const attempt = await client.callTool({ name:'ci_guardian_release', arguments:{
+      repository: REPO, episodeKey: incident.episodeKey, outcome:'verified-green',leaseToken:'unverified',
+    }});
+    expect(attempt.isError).toBe(true);
+    expect(issues[0].state).toBe('open');
+    // Manual closure of a proposed fix is not verification.
+    issues[0].state = 'closed';
+    const manual = await callToolJson<{trunkHealth:string;episodes:unknown[]}>(client,'ci_guardian_status',{repository:REPO});
+    expect(manual.trunkHealth).not.toBe('green');
+    expect(manual.episodes).toHaveLength(1);
+    const actor = {user:{login:'github-actions[bot]', type:'Bot'}, author_association:'NONE'};
+    commentsByIssue.get(77)?.push({
+      ...actor, id: nextCommentId++, created_at: new Date().toISOString(),
+      body: `<!-- plumb:outcome/v1 ${JSON.stringify({episodeKey:incident.episodeKey,kind:'verified-green',summary:'Verified by workflow',recordedAt:new Date().toISOString()})} -->`,
+    });
+    const finalStatus = await callToolJson<{trunkHealth:string;episodes:unknown[]}>(client,'ci_guardian_status',{repository:REPO});
     expect(finalStatus.trunkHealth).toBe('green');
     expect(finalStatus.episodes).toEqual([]);
   });
 
-  it('computes Landing Tax % with merge-main churn, before/after trend, and usage receipt join', async () => {
+  it('computes PR commit churn with merge-main churn, before/after trend, and usage receipt join', async () => {
     const report = await callToolJson<{
+      metric: string;
       source: string;
       repository: string;
       prCount: number;
+      measuredPrCount: number;
       totalCommits: number;
       buildCommits: number;
       postOpenCommits: number;
       mergeMainCommits: number;
+      averageCommitChurnPct: number;
+      medianCommitChurnPct: number;
       averageLandingTaxPct: number;
       medianLandingTaxPct: number;
       usageReceiptsJoined: number;
       averageTurnLandingTaxPct: number;
+      dataQuality: {
+        pullsScanTruncated: boolean;
+        prsWithTruncatedCommits: number;
+        prsWithMissingCommits: number;
+        commitsWithMissingTimestamps: number;
+        usageReceiptsStatus: string;
+        warnings: string[];
+      };
       beforeAfter: {
         earlierAvgPct: number;
         recentAvgPct: number;
@@ -516,17 +646,22 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
         buildCommits: number;
         postOpenCommits: number;
         mergeMainCommits: number;
+        commitChurnPct: number;
         landingTaxPct: number;
         turnLandingTaxPct?: number;
       }>;
     }>(client, 'ci_guardian_landing_tax', { repository: REPO, limit: 10 });
 
+    expect(report.metric).toBe('commit-churn');
     expect(report.source).toBe('github');
     expect(report.prCount).toBe(2);
+    expect(report.measuredPrCount).toBe(2);
     expect(report.totalCommits).toBe(8);
     expect(report.buildCommits).toBe(4);
     expect(report.postOpenCommits).toBe(4);
     expect(report.mergeMainCommits).toBe(1);
+    expect(report.averageCommitChurnPct).toBe(50);
+    expect(report.medianCommitChurnPct).toBe(50);
     expect(report.averageLandingTaxPct).toBe(50);
     expect(report.medianLandingTaxPct).toBe(50);
     expect(report.beforeAfter).toMatchObject({
@@ -536,10 +671,19 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     });
     expect(report.usageReceiptsJoined).toBe(2);
     expect(report.averageTurnLandingTaxPct).toBe(40);
+    expect(report.dataQuality).toMatchObject({
+      pullsScanTruncated: false,
+      prsWithTruncatedCommits: 0,
+      prsWithMissingCommits: 0,
+      commitsWithMissingTimestamps: 0,
+      usageReceiptsStatus: 'complete',
+      warnings: [],
+    });
     expect(report.pullRequests.find((p) => p.number === 401)).toMatchObject({
       buildCommits: 1,
       postOpenCommits: 3,
       mergeMainCommits: 1,
+      commitChurnPct: 75,
       landingTaxPct: 75,
       turnLandingTaxPct: 60,
     });
@@ -547,6 +691,7 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
       buildCommits: 3,
       postOpenCommits: 1,
       mergeMainCommits: 0,
+      commitChurnPct: 25,
       landingTaxPct: 25,
       turnLandingTaxPct: 20,
     });
@@ -608,7 +753,6 @@ describe('plugins/ci-guardian bundled MCP server (offline local state fallback)'
         command: process.execPath,
         args: [SERVER_BUNDLE],
         env: {
-          PLUGIN_DATA: dataDir,
           CI_GUARDIAN_DATA_DIR: dataDir,
           CI_GUARDIAN_WORKER_ID: 'station-offline-box',
           CI_GUARDIAN_TEST_NOW: '2026-12-25T19:00:00.000Z',
@@ -656,28 +800,52 @@ describe('plugins/ci-guardian bundled MCP server (offline local state fallback)'
     });
     expect(release.released).toBe(true);
     expect(release.outcomeRecorded).toBe(true);
+
+    const mitigated = await callToolJson<{ trunkHealth: string }>(
+      client,
+      'ci_guardian_status',
+    );
+    expect(mitigated.trunkHealth).toBe('degraded');
+
+    const attempt = await client.callTool({ name:'ci_guardian_release', arguments:{
+      repository:REPO,episodeKey:localIncident.episodeKey,outcome:'verified-green',
+    }});
+    expect(attempt.isError).toBe(true);
+    const after = await callToolJson<{trunkHealth:string;episodes:unknown[]}>(client,'ci_guardian_status');
+    expect(after.trunkHealth).toBe('degraded');
+    expect(after.episodes).toHaveLength(1);
   });
 });
 
-describe('plugins/ci-guardian bundled MCP server (live GitHub regression cases)', () => {
+describe('plugins/ci-guardian bundled MCP server (fail-closed health, pagination, and data quality)', () => {
   const REPO = 'kontourai/busy-repo';
+  const SECOND_REPO = 'kontourai/second-repo';
 
   let mockServer: Server;
   let mockOrigin: string;
   let dataDir: string;
   let client: Client;
-  let workflowRunsPayload: Array<{
-    status: string;
-    conclusion: string | null;
-    path?: string;
-    event?: string;
-  }> = [];
+  let issuesStatus = 200;
+  let runsStatusByRepo: Record<string, number> = {};
+  let workflowRunsByRepo: Record<
+    string,
+    Array<{
+      status?: string;
+      conclusion?: string | null;
+      path?: string;
+      event?: string;
+      head_branch?: string;
+      head_sha?: string;
+    }>
+  > = {};
   const recordedRunsQueries: URLSearchParams[] = [];
   const recordedPullsQueries: URLSearchParams[] = [];
+  const recordedCommitQueries: Map<number, URLSearchParams[]> = new Map();
 
   // 45 closed-without-merging PRs ahead of 7 merged PRs so page 1 (per_page=40)
   // has zero merged PRs and page 2 has 5 unmerged + 7 merged PRs.
-  const closedPulls: MockPullRequest[] = [
+  let closedPulls: MockPullRequest[] = [];
+  const defaultClosedPulls: MockPullRequest[] = [
     ...Array.from({ length: 45 }, (_, idx) => ({
       number: 900 - idx,
       title: `chore: abandoned draft #${900 - idx}`,
@@ -725,25 +893,43 @@ describe('plugins/ci-guardian bundled MCP server (live GitHub regression cases)'
   ];
 
   beforeAll(async () => {
+    closedPulls = defaultClosedPulls;
+
     mockServer = createServer((req, res) => {
       const parsed = new URL(req.url ?? '/', 'http://127.0.0.1');
       const { pathname, searchParams } = parsed;
 
-      if (req.method === 'GET' && pathname === `/repos/${REPO}/issues`) {
+      const issuesMatch = pathname.match(/^\/repos\/([^/]+\/[^/]+)\/issues$/);
+      if (req.method === 'GET' && issuesMatch) {
+        if (issuesStatus !== 200) {
+          sendJson(res, issuesStatus, { message: 'Service Unavailable' });
+          return;
+        }
         sendJson(res, 200, []);
         return;
       }
 
-      if (req.method === 'GET' && pathname === `/repos/${REPO}/actions/runs`) {
+      if (pathname.endsWith('/commits/main')) {
+        sendJson(res, 200, { sha: 'a'.repeat(40) });
+        return;
+      }
+      const runsMatch = pathname.match(
+        /^\/repos\/([^/]+\/[^/]+)\/actions\/workflows\/ci\.yml\/runs$/,
+      );
+      if (req.method === 'GET' && runsMatch) {
+        const targetRepo = runsMatch[1];
         recordedRunsQueries.push(new URLSearchParams(searchParams));
-        const eventFilter = searchParams.get('event');
-        const statusFilter = searchParams.get('status');
-        const perPage = Number(searchParams.get('per_page') ?? '30');
-        const filtered = workflowRunsPayload
-          .filter((run) => (!eventFilter ? true : run.event === eventFilter))
-          .filter((run) => (!statusFilter ? true : run.status === statusFilter))
-          .slice(0, perPage);
-        sendJson(res, 200, { workflow_runs: filtered });
+        const status = runsStatusByRepo[targetRepo] ?? 200;
+        if (status !== 200) {
+          sendJson(res, status, { message: `HTTP ${status}` });
+          return;
+        }
+        const perPage = Number(searchParams.get('per_page') ?? '20');
+        const page = Number(searchParams.get('page') ?? '1');
+        const allRuns = workflowRunsByRepo[targetRepo] ?? [];
+        const start = (page - 1) * perPage;
+        const slice = allRuns.slice(start, start + perPage);
+        sendJson(res, 200, { total_count: allRuns.length, workflow_runs: slice });
         return;
       }
 
@@ -755,6 +941,13 @@ describe('plugins/ci-guardian bundled MCP server (live GitHub regression cases)'
         const slice = closedPulls
           .slice(start, start + perPage)
           .map(({ commits: _commits, ...rest }) => rest);
+        const hasNext = start + perPage < closedPulls.length;
+        if (hasNext) {
+          res.setHeader(
+            'link',
+            `<${mockOrigin}/repos/${REPO}/pulls?page=${page + 1}>; rel="next"`,
+          );
+        }
         sendJson(res, 200, slice);
         return;
       }
@@ -764,8 +957,23 @@ describe('plugins/ci-guardian bundled MCP server (live GitHub regression cases)'
       );
       if (prCommitsMatch && req.method === 'GET') {
         const prNumber = Number(prCommitsMatch[1]);
+        const list = recordedCommitQueries.get(prNumber) ?? [];
+        list.push(new URLSearchParams(searchParams));
+        recordedCommitQueries.set(prNumber, list);
+
+        const perPage = Number(searchParams.get('per_page') ?? '100');
+        const page = Number(searchParams.get('page') ?? '1');
         const pr = closedPulls.find((entry) => entry.number === prNumber);
-        sendJson(res, 200, pr?.commits ?? []);
+        const allCommits = pr?.commits ?? [];
+        const start = (page - 1) * perPage;
+        const slice = allCommits.slice(start, start + perPage);
+        if (start + perPage < allCommits.length) {
+          res.setHeader(
+            'link',
+            `<${mockOrigin}/repos/${REPO}/pulls/${prNumber}/commits?page=${page + 1}>; rel="next"`,
+          );
+        }
+        sendJson(res, 200, slice);
         return;
       }
 
@@ -783,7 +991,6 @@ describe('plugins/ci-guardian bundled MCP server (live GitHub regression cases)'
         command: process.execPath,
         args: [SERVER_BUNDLE],
         env: {
-          PLUGIN_DATA: dataDir,
           CI_GUARDIAN_DATA_DIR: dataDir,
           CI_GUARDIAN_GITHUB_API_URL: mockOrigin,
           CI_GUARDIAN_REPOS: REPO,
@@ -803,12 +1010,16 @@ describe('plugins/ci-guardian bundled MCP server (live GitHub regression cases)'
   });
 
   it('over-fetches and filters merged PRs before slicing when closed-unmerged PRs sit ahead of merged PRs', async () => {
+    closedPulls = defaultClosedPulls;
     recordedPullsQueries.length = 0;
 
     const report = await callToolJson<{
+      metric: string;
       source: string;
       prCount: number;
-      averageLandingTaxPct: number;
+      measuredPrCount: number;
+      averageCommitChurnPct: number;
+      dataQuality: { pullsScanTruncated: boolean; usageReceiptsStatus: string };
       pullRequests: Array<{ number: number; state: string }>;
     }>(client, 'ci_guardian_landing_tax', {
       repository: REPO,
@@ -816,9 +1027,13 @@ describe('plugins/ci-guardian bundled MCP server (live GitHub regression cases)'
       state: 'closed',
     });
 
+    expect(report.metric).toBe('commit-churn');
     expect(report.source).toBe('github');
     expect(report.prCount).toBe(5);
-    expect(report.averageLandingTaxPct).toBe(50);
+    expect(report.measuredPrCount).toBe(5);
+    expect(report.averageCommitChurnPct).toBe(50);
+    expect(report.dataQuality.pullsScanTruncated).toBe(false);
+    expect(report.dataQuality.usageReceiptsStatus).toBe('none');
     expect(report.pullRequests.map((pr) => pr.number)).toEqual([
       800, 799, 798, 797, 796,
     ]);
@@ -827,79 +1042,412 @@ describe('plugins/ci-guardian bundled MCP server (live GitHub regression cases)'
     expect(recordedPullsQueries[0]?.get('per_page')).toBe('40');
   });
 
-  it('infers green trunkHealth from completed ci.yml push run despite in-progress, skipped, or non-CI runs ahead of it', async () => {
-    recordedRunsQueries.length = 0;
-    workflowRunsPayload = [
+  it('paginates PR commits beyond 100 and surfaces truncated commits, missing commits, and missing timestamps', async () => {
+    recordedCommitQueries.clear();
+    closedPulls = [
       {
-        status: 'in_progress',
-        conclusion: null,
-        path: '.github/workflows/main-health.yml',
-        event: 'schedule',
+        // 125 commits (100 build + 25 post-open) across 2 pages -> 20% churn
+        number: 950,
+        title: 'feat: multi-page PR commits',
+        html_url: `https://github.com/${REPO}/pull/950`,
+        state: 'closed',
+        created_at: '2026-12-24T10:00:00.000Z',
+        merged_at: '2026-12-24T12:00:00.000Z',
+        user: { login: 'alice' },
+        head: { ref: 'feat/big-pr' },
+        commits: [
+          ...Array.from({ length: 100 }, (_, i) => ({
+            sha: `b-${i}`,
+            parents: [{ sha: 'base' }],
+            commit: {
+              message: `build ${i}`,
+              author: { date: '2026-12-24T09:00:00.000Z' },
+              committer: { date: '2026-12-24T09:00:00.000Z' },
+            },
+          })),
+          ...Array.from({ length: 25 }, (_, i) => ({
+            sha: `p-${i}`,
+            parents: [{ sha: 'b-99' }],
+            commit: {
+              message: `post ${i}`,
+              author: { date: '2026-12-24T11:00:00.000Z' },
+              committer: { date: '2026-12-24T11:00:00.000Z' },
+            },
+          })),
+        ],
       },
       {
-        status: 'in_progress',
-        conclusion: null,
-        path: '.github/workflows/pages.yml',
-        event: 'push',
+        // 250 commits hits GitHub's REST cap -> commitsTruncated: true
+        number: 951,
+        title: 'feat: capped PR commits',
+        html_url: `https://github.com/${REPO}/pull/951`,
+        state: 'closed',
+        created_at: '2026-12-24T10:00:00.000Z',
+        merged_at: '2026-12-24T12:00:00.000Z',
+        user: { login: 'bob' },
+        head: { ref: 'feat/capped-pr' },
+        commits: Array.from({ length: 250 }, (_, i) => ({
+          sha: `cap-${i}`,
+          parents: [{ sha: 'base' }],
+          commit: {
+            message: `commit ${i}`,
+            author: { date: i < 200 ? '2026-12-24T09:00:00.000Z' : '2026-12-24T11:00:00.000Z' },
+            committer: { date: i < 200 ? '2026-12-24T09:00:00.000Z' : '2026-12-24T11:00:00.000Z' },
+          },
+        })),
       },
       {
-        status: 'completed',
-        conclusion: 'skipped',
-        path: '.github/workflows/docs.yml',
-        event: 'push',
+        // 0 commits -> excluded from averages, commitsMissing: true
+        number: 952,
+        title: 'chore: missing commit history',
+        html_url: `https://github.com/${REPO}/pull/952`,
+        state: 'closed',
+        created_at: '2026-12-24T10:00:00.000Z',
+        merged_at: '2026-12-24T12:00:00.000Z',
+        user: { login: 'carol' },
+        head: { ref: 'chore/empty' },
+        commits: [],
       },
       {
-        status: 'completed',
-        conclusion: 'cancelled',
-        path: '.github/workflows/pages.yml',
-        event: 'push',
-      },
-      {
-        status: 'completed',
-        conclusion: 'success',
-        path: '.github/workflows/ci.yml',
-        event: 'push',
+        // 1 build, 1 post-open, 1 missing timestamp -> 50% of classified, 1 unclassified
+        number: 953,
+        title: 'fix: missing commit timestamp',
+        html_url: `https://github.com/${REPO}/pull/953`,
+        state: 'closed',
+        created_at: '2026-12-24T10:00:00.000Z',
+        merged_at: '2026-12-24T12:00:00.000Z',
+        user: { login: 'dave' },
+        head: { ref: 'fix/no-date' },
+        commits: [
+          {
+            sha: 'nd-1',
+            parents: [{ sha: 'base' }],
+            commit: {
+              message: 'build',
+              author: { date: '2026-12-24T09:00:00.000Z' },
+              committer: { date: '2026-12-24T09:00:00.000Z' },
+            },
+          },
+          {
+            sha: 'nd-2',
+            parents: [{ sha: 'nd-1' }],
+            commit: {
+              message: 'post',
+              author: { date: '2026-12-24T11:00:00.000Z' },
+              committer: { date: '2026-12-24T11:00:00.000Z' },
+            },
+          },
+          {
+            sha: 'nd-3',
+            parents: [{ sha: 'nd-2' }],
+            commit: {
+              message: 'missing timestamp',
+              author: { date: '' },
+              committer: { date: '' },
+            },
+          },
+        ],
       },
     ];
 
-    const status = await callToolJson<{
-      source: string;
+    const report = await callToolJson<{
+      prCount: number;
+      measuredPrCount: number;
+      averageCommitChurnPct: number;
+      dataQuality: {
+        prsWithTruncatedCommits: number;
+        prsWithMissingCommits: number;
+        commitsWithMissingTimestamps: number;
+        warnings: string[];
+      };
+      notice?: string;
+      pullRequests: Array<{
+        number: number;
+        totalCommits: number;
+        buildCommits: number;
+        postOpenCommits: number;
+        unclassifiedCommits: number;
+        commitChurnPct: number | null;
+        commitsTruncated: boolean;
+        commitsMissing: boolean;
+      }>;
+    }>(client, 'ci_guardian_landing_tax', {
+      repository: REPO,
+      limit: 10,
+      state: 'closed',
+    });
+
+    expect(recordedCommitQueries.get(950)?.map((q) => q.get('page'))).toEqual([
+      '1',
+      '2',
+    ]);
+    expect(recordedCommitQueries.get(951)?.map((q) => q.get('page'))).toEqual([
+      '1',
+      '2',
+      '3',
+    ]);
+    expect(report.prCount).toBe(4);
+    expect(report.measuredPrCount).toBe(3);
+    // Average of [20, 20, 50] = 30 (PR #952 with 0 commits excluded!)
+    expect(report.averageCommitChurnPct).toBe(30);
+    expect(report.dataQuality).toMatchObject({
+      prsWithTruncatedCommits: 1,
+      prsWithMissingCommits: 1,
+      commitsWithMissingTimestamps: 1,
+    });
+    expect(report.dataQuality.warnings.length).toBeGreaterThanOrEqual(3);
+    expect(report.notice).toContain('pagination cap');
+    expect(report.pullRequests.find((p) => p.number === 950)).toMatchObject({
+      totalCommits: 125,
+      buildCommits: 100,
+      postOpenCommits: 25,
+      commitChurnPct: 20,
+      commitsTruncated: false,
+    });
+    expect(report.pullRequests.find((p) => p.number === 951)).toMatchObject({
+      totalCommits: 250,
+      commitsTruncated: true,
+    });
+    expect(report.pullRequests.find((p) => p.number === 952)).toMatchObject({
+      totalCommits: 0,
+      commitChurnPct: null,
+      commitsMissing: true,
+    });
+    expect(report.pullRequests.find((p) => p.number === 953)).toMatchObject({
+      buildCommits: 1,
+      postOpenCommits: 1,
+      unclassifiedCommits: 1,
+      commitChurnPct: 50,
+    });
+  });
+
+  it('exposes pullsScanTruncated when closed PR pagination hits the page cap before fulfilling limit', async () => {
+    // 250 closed-unmerged PRs (5 pages * 40 = 200 scanned, still more left!)
+    closedPulls = Array.from({ length: 250 }, (_, idx) => ({
+      number: 2000 - idx,
+      title: `chore: unmerged #${2000 - idx}`,
+      html_url: `https://github.com/${REPO}/pull/${2000 - idx}`,
+      state: 'closed',
+      created_at: '2026-12-25T10:00:00.000Z',
+      merged_at: null,
+      user: { login: 'bot' },
+      head: { ref: `unmerged-${idx}` },
+      commits: [],
+    }));
+
+    const report = await callToolJson<{
+      prCount: number;
+      averageCommitChurnPct: number | null;
+      dataQuality: { pullsScanTruncated: boolean; warnings: string[] };
+    }>(client, 'ci_guardian_landing_tax', {
+      repository: REPO,
+      limit: 5,
+      state: 'closed',
+    });
+
+    expect(report.prCount).toBe(0);
+    expect(report.averageCommitChurnPct).toBeNull();
+    expect(report.dataQuality.pullsScanTruncated).toBe(true);
+    expect(report.dataQuality.warnings[0]).toContain('pagination cap');
+  });
+
+  it('proves green only from canonical main push .github/workflows/ci.yml and never fails open on API errors, no evidence, or unrelated checks', async () => {
+    issuesStatus = 200;
+    runsStatusByRepo = {};
+    recordedRunsQueries.length = 0;
+
+    // 1. Canonical main push ci.yml success -> green
+    workflowRunsByRepo = {
+      [REPO]: [
+        {
+          status: 'completed',
+          conclusion: 'skipped',
+          path: '.github/workflows/ci.yml',
+          event: 'push',
+          head_branch: 'main',
+        },
+        {
+          status: 'completed',
+          conclusion: 'success',
+          head_sha: 'a'.repeat(40),
+          path: '.github/workflows/ci.yml',
+          event: 'push',
+          head_branch: 'main',
+        },
+      ],
+    };
+    const greenStatus = await callToolJson<{
       trunkHealth: string;
-      episodes: unknown[];
+      dataQuality: { healthVerifiedByCiYml: boolean };
     }>(client, 'ci_guardian_status', { repository: REPO });
-
-    expect(status.source).toBe('github');
-    expect(status.episodes).toEqual([]);
-    expect(status.trunkHealth).toBe('green');
-
-    expect(recordedRunsQueries).toHaveLength(1);
+    expect(greenStatus.trunkHealth).toBe('green');
+    expect(greenStatus.dataQuality.healthVerifiedByCiYml).toBe(true);
     expect(recordedRunsQueries[0]?.get('branch')).toBe('main');
     expect(recordedRunsQueries[0]?.get('event')).toBe('push');
     expect(recordedRunsQueries[0]?.get('status')).toBe('completed');
-    expect(recordedRunsQueries[0]?.get('per_page')).toBe('20');
-  });
 
-  it('falls back to latest non-skipped completed push run when ci.yml is absent from the window', async () => {
-    workflowRunsPayload = [
-      {
-        status: 'completed',
-        conclusion: 'skipped',
-        path: '.github/workflows/docs.yml',
-        event: 'push',
-      },
-      {
-        status: 'completed',
-        conclusion: 'failure',
-        path: '.github/workflows/main-check.yml',
-        event: 'push',
-      },
-    ];
+    workflowRunsByRepo[REPO][1].head_sha = 'b'.repeat(40);
+    const stale = await callToolJson<{ trunkHealth: string }>(client, 'ci_guardian_status', { repository: REPO });
+    expect(stale.trunkHealth).toBe('unknown');
 
-    const brokenStatus = await callToolJson<{ trunkHealth: string }>(
+    // 2. Actions API HTTP 500 -> unavailable (never green)
+    runsStatusByRepo = { [REPO]: 500 };
+    const api500 = await callToolJson<{
+      trunkHealth: string;
+      notice?: string;
+      dataQuality: { healthVerifiedByCiYml: boolean };
+    }>(client, 'ci_guardian_status', { repository: REPO });
+    expect(api500.trunkHealth).toBe('unavailable');
+    expect(api500.dataQuality.healthVerifiedByCiYml).toBe(false);
+    expect(api500.notice).toContain('HTTP 500');
+
+    // 3. Actions API HTTP 403 -> unavailable (never green)
+    runsStatusByRepo = { [REPO]: 403 };
+    const api403 = await callToolJson<{ trunkHealth: string }>(
       client,
       'ci_guardian_status',
       { repository: REPO },
     );
-    expect(brokenStatus.trunkHealth).toBe('broken');
+    expect(api403.trunkHealth).toBe('unavailable');
+
+    // 4. Actions API HTTP 404 (missing ci.yml workflow) -> unknown (never green)
+    runsStatusByRepo = { [REPO]: 404 };
+    const api404 = await callToolJson<{ trunkHealth: string; notice?: string }>(
+      client,
+      'ci_guardian_status',
+      { repository: REPO },
+    );
+    expect(api404.trunkHealth).toBe('unknown');
+    expect(api404.notice).toContain('.github/workflows/ci.yml');
+
+    // 5. Empty workflow_runs (no evidence) -> unknown (never green)
+    runsStatusByRepo = { [REPO]: 200 };
+    workflowRunsByRepo = { [REPO]: [] };
+    const noRuns = await callToolJson<{ trunkHealth: string }>(
+      client,
+      'ci_guardian_status',
+      { repository: REPO },
+    );
+    expect(noRuns.trunkHealth).toBe('unknown');
+
+    // 6. Only unrelated checks / wrong path / wrong event / wrong branch -> unknown (never green)
+    workflowRunsByRepo = {
+      [REPO]: [
+        {
+          status: 'completed',
+          conclusion: 'success',
+          path: '.github/workflows/pages.yml',
+          event: 'push',
+          head_branch: 'main',
+        },
+        {
+          status: 'completed',
+          conclusion: 'success',
+          head_sha: 'a'.repeat(40),
+          path: '.github/workflows/ci.yml',
+          event: 'pull_request',
+          head_branch: 'main',
+        },
+        {
+          status: 'completed',
+          conclusion: 'success',
+          head_sha: 'a'.repeat(40),
+          path: '.github/workflows/ci.yml',
+          event: 'push',
+          head_branch: 'release',
+        },
+        {
+          status: 'completed',
+          conclusion: 'success',
+        },
+      ],
+    };
+    const unrelated = await callToolJson<{ trunkHealth: string }>(
+      client,
+      'ci_guardian_status',
+      { repository: REPO },
+    );
+    expect(unrelated.trunkHealth).toBe('unknown');
+
+    // 7. Canonical ci.yml failure -> broken; cancelled -> degraded
+    workflowRunsByRepo = {
+      [REPO]: [
+        {
+          status: 'completed',
+          conclusion: 'failure',
+          path: '.github/workflows/ci.yml',
+          event: 'push',
+          head_branch: 'main',
+        },
+      ],
+    };
+    const broken = await callToolJson<{ trunkHealth: string }>(
+      client,
+      'ci_guardian_status',
+      { repository: REPO },
+    );
+    expect(broken.trunkHealth).toBe('broken');
+
+    workflowRunsByRepo = {
+      [REPO]: [
+        {
+          status: 'completed',
+          conclusion: 'cancelled',
+          path: '.github/workflows/ci.yml',
+          event: 'push',
+          head_branch: 'main',
+        },
+      ],
+    };
+    const degraded = await callToolJson<{ trunkHealth: string }>(
+      client,
+      'ci_guardian_status',
+      { repository: REPO },
+    );
+    expect(degraded.trunkHealth).toBe('degraded');
+
+    // 8. Multi-repo combine never fails open to green when any repo is unknown or unavailable
+    workflowRunsByRepo = {
+      [REPO]: [
+        {
+          status: 'completed',
+          conclusion: 'success',
+          head_sha: 'a'.repeat(40),
+          path: '.github/workflows/ci.yml',
+          event: 'push',
+          head_branch: 'main',
+        },
+      ],
+      [SECOND_REPO]: [],
+    };
+    runsStatusByRepo = { [REPO]: 200, [SECOND_REPO]: 200 };
+    const mixedUnknown = await callToolJson<{ trunkHealth: string }>(
+      client,
+      'ci_guardian_status',
+      { repositories: [REPO, SECOND_REPO] },
+    );
+    expect(mixedUnknown.trunkHealth).toBe('unknown');
+
+    runsStatusByRepo = { [REPO]: 200, [SECOND_REPO]: 503 };
+    const mixedUnavailable = await callToolJson<{ trunkHealth: string }>(
+      client,
+      'ci_guardian_status',
+      { repositories: [REPO, SECOND_REPO] },
+    );
+    expect(mixedUnavailable.trunkHealth).toBe('unavailable');
+
+    // 9. Complete GitHub Issues outage -> structured refusal without isError
+    issuesStatus = 503;
+    const outage = await callToolJson<{
+      refused: boolean;
+      reason: string;
+      message: string;
+    }>(client, 'ci_guardian_status', { repository: REPO });
+    expect(outage).toMatchObject({
+      refused: true,
+      reason: 'github-unavailable',
+    });
+    expect(outage.message).toContain('HTTP 503');
+    issuesStatus = 200;
   });
 });

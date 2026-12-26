@@ -12,6 +12,8 @@ export interface CiIncidentView {
   readonly lastGreenSha: string | null;
   readonly runId: number;
   readonly runUrl: string;
+  readonly recoveryJobNames?: readonly string[];
+  readonly recoveryEvidenceIncomplete?: boolean;
   readonly failedJobs: readonly {
     readonly id: number;
     readonly name: string;
@@ -40,12 +42,23 @@ export interface IncidentOutcomeView {
 export type GuardianOutcomeInput =
   | 'fixed'
   | 'reverted'
-  | 'flake'
-  | 'verified-green';
+  | 'flake';
 
-export type TrunkHealth = 'green' | 'degraded' | 'broken' | 'unknown';
+export type TrunkHealth =
+  | 'green'
+  | 'degraded'
+  | 'broken'
+  | 'unknown'
+  | 'unavailable';
 
 export type GuardianDataSource = 'github' | 'local';
+
+export interface StatusDataQuality {
+  readonly issuesTruncated: boolean;
+  readonly runsTruncated: boolean;
+  readonly healthVerifiedByCiYml: boolean;
+  readonly warnings: readonly string[];
+}
 
 export interface EpisodeStatusView {
   readonly repository: string;
@@ -67,6 +80,7 @@ export interface GuardianStatusReport {
   readonly checkedAt: string;
   readonly workerId: string;
   readonly episodes: readonly EpisodeStatusView[];
+  readonly dataQuality?: StatusDataQuality;
   readonly notice?: string;
 }
 
@@ -128,8 +142,12 @@ export interface LandingTaxPrEntry {
   readonly totalCommits: number;
   readonly buildCommits: number;
   readonly postOpenCommits: number;
+  readonly unclassifiedCommits: number;
   readonly mergeMainCommits: number;
-  readonly landingTaxPct: number;
+  readonly commitChurnPct: number | null;
+  readonly landingTaxPct: number | null;
+  readonly commitsTruncated: boolean;
+  readonly commitsMissing: boolean;
   readonly buildTurns?: number;
   readonly postOpenTurns?: number;
   readonly turnLandingTaxPct?: number;
@@ -143,20 +161,35 @@ export interface LandingTaxComparison {
   readonly recentCount: number;
 }
 
+export interface CommitChurnDataQuality {
+  readonly requestedPrLimit: number;
+  readonly pullsScanTruncated: boolean;
+  readonly prsWithTruncatedCommits: number;
+  readonly prsWithMissingCommits: number;
+  readonly commitsWithMissingTimestamps: number;
+  readonly usageReceiptsStatus: 'none' | 'partial' | 'complete';
+  readonly warnings: readonly string[];
+}
+
 export interface LandingTaxReport {
+  readonly metric: 'commit-churn';
   readonly source: GuardianDataSource;
   readonly repository: string;
   readonly checkedAt: string;
   readonly prCount: number;
+  readonly measuredPrCount: number;
   readonly totalCommits: number;
   readonly buildCommits: number;
   readonly postOpenCommits: number;
   readonly mergeMainCommits: number;
-  readonly averageLandingTaxPct: number;
-  readonly medianLandingTaxPct: number;
+  readonly averageCommitChurnPct: number | null;
+  readonly medianCommitChurnPct: number | null;
+  readonly averageLandingTaxPct: number | null;
+  readonly medianLandingTaxPct: number | null;
   readonly usageReceiptsJoined: number;
   readonly averageTurnLandingTaxPct: number | null;
   readonly beforeAfter: LandingTaxComparison | null;
   readonly pullRequests: readonly LandingTaxPrEntry[];
+  readonly dataQuality: CommitChurnDataQuality;
   readonly notice?: string;
 }
