@@ -11,20 +11,28 @@ import type {
   EpisodeStatusView,
   GuardianOutcomeInput,
   GuardianStatusReport,
-  LandingTaxReport,
   TrunkHealth,
 } from './types.js';
+import { Icon } from './Icon.js';
+import { PullRequestMetrics } from './PullRequestMetrics.js';
 import { IncidentGraph, MainGraph } from './GateGraph.js';
 import { useGuardianSession } from './useGuardianSession.js';
 import { type CiGuardianApi, stationApi } from './api.js';
 
 const HEALTH_LABEL: Record<TrunkHealth, string> = {
-  green: 'Green',
-  degraded: 'Degraded',
-  broken: 'Broken',
-  unknown: 'Unknown',
-  unavailable: 'Unavailable',
+  green: 'Main is clear.',
+  degraded: 'Main needs attention.',
+  broken: 'Main CI is failing.',
+  unknown: 'Main CI status is unknown.',
+  unavailable: 'Main CI status is unavailable.',
 };
+
+function incidentName(ep: EpisodeStatusView) {
+  const jobs = ep.incident?.failedJobs;
+  return jobs?.length
+    ? jobs[0].name + (jobs.length > 1 ? ' +' + (jobs.length - 1) : '')
+    : (ep.incident?.workflowName ?? ep.issueTitle ?? ep.episodeKey);
+}
 
 const HEALTH_TONE: Record<TrunkHealth, string> = {
   green: 'positive',
@@ -38,24 +46,12 @@ function episodeId(episode: EpisodeStatusView) {
   return JSON.stringify([episode.repository, episode.episodeKey]);
 }
 
-function leaseBadge(episode: EpisodeStatusView): {
-  readonly label: string;
-  readonly tone: string;
-} {
-  if (episode.state === 'resolved') {
-    return { label: 'Resolved', tone: 'positive' };
-  }
-  if (episode.state === 'claimed') {
-    if (episode.isMine) return { label: 'Claimed locally', tone: 'active' };
-    return {
-      label: `Claimed (${episode.lease?.workerKind ?? 'worker'})`,
-      tone: 'caution',
-    };
-  }
-  if (episode.state === 'expired') {
-    return { label: 'Lease expired', tone: 'caution' };
-  }
-  return { label: 'Unclaimed', tone: 'negative' };
+function leaseLabel(episode: EpisodeStatusView) {
+  if (episode.state === 'claimed')
+    return episode.isMine
+      ? 'Claimed locally'
+      : `Claimed (${episode.lease?.workerKind ?? 'worker'})`;
+  return episode.state === 'expired' ? 'Lease expired' : 'Unclaimed';
 }
 
 function shortSha(sha: string | null | undefined): string {
@@ -86,9 +82,16 @@ function buildTriagePrompt(episode: EpisodeStatusView): string {
       ? `Workflow: ${inc.workflowName} on ${inc.branch} (${shortSha(inc.headSha)}, last green ${shortSha(inc.lastGreenSha)}). Run: ${inc.runUrl}.`
       : 'Inspect ci_guardian_status for the full incident payload.',
     `Failed jobs: ${jobs}. Suspect commits: ${suspects}.`,
-    ...(inc?.recoveryJobNames?.length ? [`Recovery requires ${inc.recoveryJobNames.join(', ')}.`] : []),
-    ...(inc?.recoveryEvidenceIncomplete ? ['Recovery evidence is incomplete. Request operator review.'] : []),
-    'Classify flake vs deterministic regression and recommend express fix-forward or clean revert.',
+    ...(inc?.recoveryJobNames?.length
+      ? [`Recovery requires ${inc.recoveryJobNames.join(', ')}.`]
+      : []),
+    ...(inc?.recoveryEvidenceIncomplete
+      ? ['Recovery evidence is incomplete. Request operator review.']
+      : []),
+    'Read ci_guardian_status with includeResolved true. Only report recovery if this exact episode is resolved by the repository. A successful workflow may have skipped required checks.',
+    episode.state === 'resolved'
+      ? 'Summarize the original failure and verified recovery. Do not take any action.'
+      : 'Classify flake vs deterministic regression and recommend express fix-forward or clean revert.',
   ].join(' ');
 }
 
@@ -118,7 +121,10 @@ export function CiGuardianWorkspace({
   const [repoInput, setRepoInput] = useState(initialRepository);
   const [activeRepo, setActiveRepo] = useState(initialRepository);
   const [status, setStatus] = useState<GuardianStatusReport | null>(null);
-  const [landingTax, setLandingTax] = useState<LandingTaxReport | null>(null);
+  const [metrics, setMetrics] = useState(false);
+  const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  const panel = useRef<HTMLElement>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [releaseOutcome, setReleaseOutcome] = useState<
     '' | GuardianOutcomeInput
@@ -126,7 +132,6 @@ export function CiGuardianWorkspace({
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [landingTaxError, setLandingTaxError] = useState<string | null>(null);
 
   const latestLoad = useRef(0);
   const loadAll = useCallback(
@@ -135,48 +140,28 @@ export function CiGuardianWorkspace({
       const targetRepo = repository.trim();
       setLoading(true);
       setError(null);
-      setLandingTaxError(null);
+
       try {
-        const nextStatus = await api.status(
-          { ...(targetRepo ? { repository: targetRepo } : {}), includeResolved: true, includeMainRun: true },
-        );
+        const nextStatus = await api.status({
+          ...(targetRepo ? { repository: targetRepo } : {}),
+          includeResolved: true,
+          includeMainRun: true,
+        });
         if (latestLoad.current !== id) return;
         setStatus(nextStatus);
-        const resolvedRepo = targetRepo || nextStatus.repositories[0] || '';
-        if (resolvedRepo && !targetRepo) {
-          setActiveRepo(resolvedRepo);
-          setRepoInput(resolvedRepo);
+        if (!targetRepo && nextStatus.repositories.length === 1) {
+          setActiveRepo(nextStatus.repositories[0]);
+          setRepoInput(nextStatus.repositories[0]);
         }
-        setSelectedKey((prev) => {
-          if (
-            prev &&
-            nextStatus.episodes.some((ep) => episodeId(ep) === prev)
-          ) {
-            return prev;
-          }
-          const first = nextStatus.episodes.find(ep => ep.state !== 'resolved') ?? nextStatus.episodes[0];
-          return first ? episodeId(first) : null;
-        });
-
-        if (resolvedRepo) {
-          try {
-            const tax = await api.landingTax({
-              repository: resolvedRepo,
-              limit: 10,
-            });
-            if (latestLoad.current === id) setLandingTax(tax);
-          } catch (taxErr) {
-            if (latestLoad.current !== id) return;
-            setLandingTax(null);
-            setLandingTaxError((taxErr as Error).message);
-          }
-        } else {
-          setLandingTax(null);
-        }
+        setSelectedKey((prev) =>
+          prev && nextStatus.episodes.some((ep) => episodeId(ep) === prev)
+            ? prev
+            : null,
+        );
       } catch (err) {
         if (latestLoad.current !== id) return;
         setStatus(null);
-        setLandingTax(null);
+
         setError((err as Error).message);
       } finally {
         if (latestLoad.current === id) setLoading(false);
@@ -187,16 +172,20 @@ export function CiGuardianWorkspace({
 
   useEffect(() => {
     void loadAll(initialRepository);
-    return () => { latestLoad.current++; };
+    return () => {
+      latestLoad.current++;
+    };
   }, [loadAll, initialRepository]);
 
-  const selected = useMemo(
-    () =>
-      status?.episodes.find((ep) => episodeId(ep) === selectedKey) ??
-      status?.episodes[0] ??
-      null,
-    [selectedKey, status],
-  );
+  const episodes = status?.episodes ?? [];
+  const open = episodes.filter((ep) => ep.state !== 'resolved');
+  const selected =
+    episodes.find((ep) => episodeId(ep) === selectedKey) ??
+    (selectedKey === 'main' && status?.mainRun ? null : (open[0] ?? null));
+  function choose(key: string | null) {
+    setSelectedKey(key);
+    panel.current?.scrollIntoView?.({ block: 'nearest' });
+  }
 
   const session = useGuardianSession(selected);
 
@@ -205,7 +194,10 @@ export function CiGuardianWorkspace({
     const trimmed = repoInput.trim();
     if (trimmed !== activeRepo) {
       setStatus(null);
-      setLandingTax(null);
+      setSelectedKey(null);
+      setQuery('');
+      setExpanded(false);
+      setMetrics(false);
     }
     setActiveRepo(trimmed);
     void loadAll(trimmed);
@@ -257,516 +249,453 @@ export function CiGuardianWorkspace({
     }
   }
 
-  useEffect(() => { setReleaseOutcome(''); }, [selectedKey]);
+  useEffect(() => {
+    setReleaseOutcome('');
+  }, [selected?.episodeKey, selected?.repository]);
 
   const health: TrunkHealth = error
     ? 'unavailable'
     : (status?.trunkHealth ?? 'unknown');
-  const openCount = status?.episodes.filter(ep => ep.state !== 'resolved').length ?? 0;
-  const myLeaseCount = status?.episodes.filter((ep) => ep.state === 'claimed' && ep.isMine).length ?? 0;
-  const avgCommitChurnPct =
-    landingTax?.averageCommitChurnPct ?? landingTax?.averageLandingTaxPct ?? null;
-  const medianCommitChurnPct =
-    landingTax?.medianCommitChurnPct ?? landingTax?.medianLandingTaxPct ?? null;
-
+  const run = status?.mainRun;
+  const incident = selected?.incident;
+  const past = selected?.state === 'resolved';
+  const waiting = open.length > 0 && run?.state === 'success';
+  const matching = [
+    ...open,
+    ...episodes.filter((ep) => ep.state === 'resolved'),
+  ].filter((ep) =>
+    [
+      ep.repository,
+      ep.issueTitle,
+      ep.episodeKey,
+      '#' + ep.issueNumber,
+      ep.incident?.headSha,
+      ...(ep.incident?.failedJobs.map((job) => job.name) ?? []),
+      ...(ep.incident?.suspectCommits.map((c) => c.subject + ' ' + c.sha) ??
+        []),
+    ]
+      .join(' ')
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
+  );
+  const limited = !expanded && !query && matching.length > 3;
+  const title =
+    !status?.repositories.length && !error
+      ? 'Choose a repository'
+      : waiting
+        ? 'Recovery still pending'
+        : open.length
+          ? open.length === 1
+            ? 'One incident needs attention'
+            : open.length + ' open incidents'
+          : HEALTH_LABEL[health];
+  const required = new Set(
+    open.flatMap((ep) => [
+      ...(ep.incident?.recoveryJobNames ?? []),
+      ...(ep.incident?.failedJobs.map((job) => job.name) ?? []),
+    ]),
+  );
+  const skipped = run?.jobs.find(
+    (job) => job.state === 'skipped' && required.has(job.name),
+  );
+  const summary = waiting
+    ? skipped
+      ? `The workflow passed but skipped ${skipped.name}. Run the missing check to verify recovery.`
+      : 'The workflow passed. Guardian still needs to verify the failed checks.'
+    : open.length
+      ? incidentName(open[0]) +
+        ' failed. Review the failure or ask Guardian for help.'
+      : health === 'green'
+        ? 'The latest run passed. No open incidents.'
+        : !activeRepo
+          ? 'Enter a GitHub repository to see its checks.'
+          : health === 'broken'
+            ? 'Select a failed check to inspect its steps.'
+            : 'Refresh to check the latest result on main.';
+  const currentTone = waiting ? 'caution' : HEALTH_TONE[health];
   return (
     <main className="cig" data-testid="ci-guardian-workspace">
-      <header className="cig__header">
-        <div className="cig__title-group">
-          <div className="cig__row">
-            <h1>CI Guardian</h1>
-            <span className={`cig__badge cig__badge--${HEALTH_TONE[health]}`}>
-              Main: {HEALTH_LABEL[health]}
-            </span>
-          </div>
-          <p className="cig__subtitle">
-            Trace main checks, investigate failures and verify recovery.
-          </p>
-        </div>
-        <form className="cig__toolbar" onSubmit={onSubmitRepo}>
-          <label className="cig__sr-only" htmlFor="cig-repo">
-            GitHub repository
-          </label>
-          <input
-            id="cig-repo"
-            className="cig__input"
-            placeholder="owner/repo"
-            value={repoInput}
-            onChange={(event) => setRepoInput(event.target.value)}
-          />
-          <button type="submit" className="cig__btn" disabled={loading}>
-            {loading ? 'Loading…' : 'Refresh'}
-          </button>
-        </form>
-      </header>
-
-      {error && (
-        <div className="cig__error" role="alert">
-          <span>Couldn&apos;t load CI Guardian status: {error}</span>
-          <button
-            type="button"
-            className="cig__btn"
-            onClick={() => void loadAll(activeRepo)}
-          >
-            Retry
-          </button>
-        </div>
-      )}
-
-      {status?.notice && <p className="cig__notice">{status.notice}</p>}
-
-      <section className="cig__summary" aria-label="Trunk health summary">
-        <div className="cig__stat">
-          <span className="cig__stat-label">Trunk status</span>
-          <span className="cig__stat-value">{HEALTH_LABEL[health]}</span>
-          <span className="cig__stat-note">
-            Source:{' '}
-            {error
-              ? 'Unavailable'
-              : status?.source === 'github'
-                ? 'GitHub (ci.yml + issues)'
-                : 'Local state (offline)'}
-          </span>
-        </div>
-        <div className="cig__stat">
-          <span className="cig__stat-label">Open episodes</span>
-          <span className="cig__stat-value">{openCount}</span>
-          <span className="cig__stat-note">{myLeaseCount} claimed locally</span>
-        </div>
-        <div className="cig__stat">
-          <span className="cig__stat-label">Avg commit churn</span>
-          <span className="cig__stat-value">
-            {avgCommitChurnPct !== null ? `${avgCommitChurnPct}%` : '—'}
-          </span>
-          <span className="cig__stat-note">
-            {landingTax
-              ? avgCommitChurnPct !== null
-                ? `Median ${medianCommitChurnPct}% across ${landingTax.measuredPrCount}/${landingTax.prCount} PRs (commits, not tokens)`
-                : 'No measurable PR commit data'
-              : landingTaxError
-                ? 'Commit churn unavailable'
-                : 'Load a repository to measure'}
-          </span>
-        </div>
-        <div className="cig__stat">
-          <span className="cig__stat-label">Merge-main churn</span>
-          <span className="cig__stat-value">
-            {landingTax ? landingTax.mergeMainCommits : '—'}
-          </span>
-          <span className="cig__stat-note">
-            {landingTax?.beforeAfter
-              ? `Trend: ${landingTax.beforeAfter.deltaPct > 0 ? '+' : ''}${landingTax.beforeAfter.deltaPct} pts (${landingTax.beforeAfter.earlierAvgPct}% -> ${landingTax.beforeAfter.recentAvgPct}%)`
-              : 'Merge-main commits across sampled PRs'}
-          </span>
-        </div>
-      </section>
-
-      {status?.mainRun && (
-        <section className="cig__panel">
-          <MainGraph key={status.mainRun.id + '-' + status.mainRun.attempt} run={status.mainRun} />
-          <p className="cig__muted">Job results at {new Date(status.checkedAt).toLocaleString()} · Select a gate for steps. Arrows show evidence flow, not execution order.</p>
-        </section>
-      )}
-      {loading && !status ? (
-        <section className="cig__empty" aria-busy="true">
-          <strong>Loading main-branch incidents…</strong>
-          <span>
-            Checking active ci-incident/v1 tracking issues and canonical main
-            push ci.yml runs.
-          </span>
-        </section>
-      ) : openCount === 0 && !status?.mainRun ? (
-        <section className="cig__empty">
-          {health === 'green' ? (
-            <>
-              <strong>Main is clear.</strong>
-              <span>
-                Latest canonical main push .github/workflows/ci.yml run passed
-                and no open ci-incident/v1 episodes were found
-                {activeRepo ? ` for ${activeRepo}` : ''}.
-              </span>
-            </>
-          ) : health === 'broken' ? (
-            <>
-              <strong>Main CI is failing.</strong>
-              <span>
-                No open ci-incident/v1 tracking issue was found yet
-                {activeRepo ? ` for ${activeRepo}` : ''}, but the latest
-                canonical main push .github/workflows/ci.yml run failed.
-              </span>
-            </>
-          ) : health === 'degraded' ? (
-            <>
-              <strong>Main CI is degraded.</strong>
-              <span>
-                No open ci-incident/v1 tracking issue was found
-                {activeRepo ? ` for ${activeRepo}` : ''}, and the latest
-                canonical main push .github/workflows/ci.yml run did not
-                succeed.
-              </span>
-            </>
-          ) : health === 'unavailable' ? (
-            <>
-              <strong>Main CI status is unavailable.</strong>
-              <span>
-                Canonical main push .github/workflows/ci.yml status could not be
-                verified
-                {activeRepo ? ` for ${activeRepo}` : ''}.
-              </span>
-            </>
-          ) : (
-            <>
-              <strong>
-                {activeRepo
-                  ? 'Main CI status is unknown.'
-                  : 'No repository selected.'}
-              </strong>
-              <span>
-                {activeRepo
-                  ? `No completed non-skipped canonical main push .github/workflows/ci.yml run was found for ${activeRepo}.`
-                  : 'Enter a GitHub repository in owner/repo format to inspect trunk health and episodes.'}
-              </span>
-            </>
-          )}
-        </section>
-      ) : null}
-      {!!status?.episodes.length && (
-        <div className="cig__layout">
-          <section
-            className="cig__panel"
-            aria-labelledby="cig-episodes-heading"
-          >
-            <div className="cig__panel-head">
-              <h2 id="cig-episodes-heading">Incidents</h2>
-              <span className="cig__muted cig__mono">{status.episodes.length}</span>
-            </div>
-            <ul className="cig__list">
-              {status?.episodes.map((episode) => {
-                const badge = leaseBadge(episode);
-                return (
-                  <li key={episodeId(episode)}>
-                    <button
-                      type="button"
-                      className="cig__episode-btn"
-                      aria-pressed={selected === episode}
-                      onClick={() => setSelectedKey(episodeId(episode))}
-                    >
-                      <div className="cig__row">
-                        <strong>
-                          {episode.incident?.workflowName ??
-                            episode.issueTitle ??
-                            episode.episodeKey}
-                        </strong>
-                        <span
-                          className={`cig__badge cig__badge--${badge.tone}`}
-                        >
-                          {badge.label}
-                        </span>
-                      </div>
-                      <span className="cig__mono cig__muted">
-                        {episode.repository} ·{' '}
-                        {shortSha(episode.incident?.headSha)} {episode.issueNumber ? '· #' + episode.issueNumber : ''}
-                      </span>
-                      <span className="cig__muted">
-                        {episode.incident
-                          ? `${episode.incident.failedJobs.length} failed job(s), ${episode.incident.suspectCommits.length} suspect commit(s)`
-                          : episode.episodeKey}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-
-          {selected && (
-            <section
-              className="cig__panel"
-              aria-labelledby="cig-detail-heading"
+      <div className="cig__body">
+        <header className="cig__row">
+          <h1>
+            <Icon name="shield" size={22} /> CI Guardian
+          </h1>
+          <form className="cig__toolbar" onSubmit={onSubmitRepo}>
+            <input
+              aria-label="GitHub repository"
+              placeholder="owner/repository"
+              value={repoInput}
+              onChange={(e) => setRepoInput(e.target.value)}
+            />
+            <button
+              type="submit"
+              aria-label="Refresh"
+              title="Refresh"
+              disabled={loading}
             >
-              <div className="cig__panel-head">
-                <div>
-                  <h2 id="cig-detail-heading">
-                    {selected.incident?.workflowName ??
-                      selected.issueTitle ??
-                      selected.episodeKey}
-                  </h2>
-                  <p className="cig__mono cig__muted">
-                    {selected.episodeKey} · head{' '}
-                    {shortSha(selected.incident?.headSha)} · last green{' '}
-                    {shortSha(selected.incident?.lastGreenSha)}
-                  </p>
-                </div>
-                <span
-                  className={`cig__badge cig__badge--${leaseBadge(selected).tone}`}
-                >
-                  {leaseBadge(selected).label}
-                </span>
-              </div>
-
-              <IncidentGraph key={episodeId(selected)} episode={selected} linked={session.linked}>
-                {session.linked && (
-                  <button type="button" className="cig__btn cig__btn--primary"
-                    disabled={!session.canJump} onClick={() => void session.open()}>
-                    Open agent session
-                  </button>
-                )}
-              </IncidentGraph>
-
-              {selected.lease && (
-                <p className="cig__muted">
-                  Held by{' '}
-                  <span className="cig__mono">{selected.lease.workerId}</span> (
-                  {selected.lease.workerKind}) until{' '}
-                  {formatExpiry(selected.lease.expiresAt)}.
-                </p>
-              )}
-
-              {selected.outcome && (
-                <p className="cig__notice">
-                  Latest outcome: <strong>{selected.outcome.kind}</strong> —{' '}
-                  {selected.outcome.summary}
-                </p>
-              )}
-
-              <div className="cig__row">
-                {selected.incident?.runUrl && (
-                  <a
-                    className="cig__link"
-                    href={selected.incident.runUrl}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                  >
-                    Open failing workflow run #{selected.incident.runId}
-                  </a>
-                )}
-                {selected.issueUrl && (
-                  <a
-                    className="cig__link"
-                    href={selected.issueUrl}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                  >
-                    Tracking issue #{selected.issueNumber}
-                  </a>
-                )}
-              </div>
-
-              {selected.incident?.recoveryEvidenceIncomplete && (
-                <p role="alert">Recovery evidence is incomplete. Request operator review.</p>
-              )}
-              {!!selected.incident?.recoveryJobNames?.length && (
-                <p>Recovery requires {selected.incident.recoveryJobNames.join(', ')}.</p>
-              )}
-              {selected.incident &&
-                selected.incident.suspectCommits.length > 0 && (
-                  <div>
-                    <h3>Suspect commits</h3>
-                    <ul className="cig__commits">
-                      {selected.incident.suspectCommits.map((commit) => (
-                        <li key={commit.sha}>
-                          <span className="cig__mono">
-                            {shortSha(commit.sha)}
-                          </span>
-                          <span>{commit.subject}</span>
-                          {commit.prNumber && (
-                            <span className="cig__badge cig__badge--neutral">
-                              PR #{commit.prNumber}
-                            </span>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-              <div className="cig__actions">
-                <button
-                  type="button"
-                  className="cig__btn cig__btn--primary"
-                  disabled={
-                    busyAction !== null ||
-                    (selected.state === 'claimed' && !selected.isMine) ||
-                    selected.state === 'resolved'
-                  }
-                  onClick={() => void handleClaim(selected)}
-                >
-                  {busyAction === 'claim' ? 'Claiming…' : 'Claim locally'}
-                </button>
-                <button
-                  type="button"
-                  className="cig__btn"
-                  disabled={session.pending}
-                  onClick={() => void session.open(buildTriagePrompt(selected))}
-                >
-                  Ask Guardian to triage
-                </button>
-                <button
-                  type="button"
-                  className="cig__btn cig__btn--danger"
-                  disabled={session.pending || selected.state === 'resolved'}
-                  onClick={() => void session.open(buildRevertPrompt(selected))}
-                >
-                  Open revert PR
-                </button>
-                <div className="cig__release-group">
-                  <label className="cig__sr-only" htmlFor="cig-outcome">
-                    Release outcome
-                  </label>
-                  <select
-                    id="cig-outcome"
-                    className="cig__select"
-                    value={releaseOutcome}
-                    onChange={(event) =>
-                      setReleaseOutcome(
-                        event.target.value as '' | GuardianOutcomeInput,
-                      )
+              <Icon name="refresh" />
+            </button>
+          </form>
+        </header>
+        {error && (
+          <div className="cig__error" role="alert">
+            <strong>{title}</strong>
+            <p>Couldn&apos;t load CI Guardian status: {error}</p>
+            <button
+              className="cig__btn"
+              onClick={() => void loadAll(activeRepo)}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {loading && !status && <p role="status">Checking main…</p>}
+        {status && (
+          <>
+            <section
+              ref={panel}
+              className="cig__hero"
+              data-tone={currentTone}
+              aria-label="Main status"
+              aria-busy={loading}
+            >
+              <div className="cig__intro">
+                <span className="cig__mark">
+                  <Icon
+                    size={27}
+                    name={
+                      currentTone === 'positive'
+                        ? 'shield'
+                        : currentTone === 'negative'
+                          ? 'cross'
+                          : waiting
+                            ? 'clock'
+                            : 'warn'
                     }
-                  >
-                    <option value="">Release only</option>
-                    <option value="fixed">Fixed</option>
-                    <option value="reverted">Reverted</option>
-                    <option value="flake">Flake</option>
-                  </select>
-                  <button
-                    type="button"
-                    className="cig__btn"
-                    disabled={busyAction !== null || !selected.isMine || selected.state !== 'claimed'}
-                    onClick={() => void handleRelease(selected)}
-                  >
-                    {busyAction === 'release' ? 'Releasing…' : 'Release lease'}
-                  </button>
+                  />
+                </span>
+                <div>
+                  <h2>{title}</h2>
+                  <p>{summary}</p>
                 </div>
+                <small title={new Date(status.checkedAt).toLocaleString()}>
+                  {loading
+                    ? 'Updating…'
+                    : status.source === 'local'
+                      ? 'Offline'
+                      : 'Checked ' + formatExpiry(status.checkedAt)}
+                </small>
               </div>
-            </section>
-          )}
-        </div>
-      )}
-
-      {landingTaxError && (
-        <section className="cig__panel" aria-labelledby="cig-tax-heading">
-          <div className="cig__panel-head">
-            <h2 id="cig-tax-heading">PR commit churn</h2>
-            <span className="cig__badge cig__badge--caution">Unavailable</span>
-          </div>
-          <p className="cig__notice">
-            Couldn&apos;t load PR commit churn metrics: {landingTaxError}
-          </p>
-        </section>
-      )}
-
-      {landingTax && (
-        <section className="cig__panel" aria-labelledby="cig-tax-heading">
-          <div className="cig__panel-head">
-            <div>
-              <h2 id="cig-tax-heading">PR commit churn</h2>
-              <p className="cig__muted">
-                Commit churn (post-PR-open commits as % of PR commits, not token
-                usage): build commits ({landingTax.buildCommits}) vs
-                post-PR-open commits ({landingTax.postOpenCommits},{' '}
-                {landingTax.mergeMainCommits} merge-main).
-                {landingTax.usageReceiptsJoined > 0 &&
-                landingTax.averageTurnLandingTaxPct !== null
-                  ? ` Turn churn from Station usage receipts: ${landingTax.averageTurnLandingTaxPct}% (${landingTax.usageReceiptsJoined}/${landingTax.prCount} PRs; agent turns, not tokens).`
-                  : ' No Station usage receipts joined (turn metrics unavailable).'}
-              </p>
-            </div>
-            {landingTax.beforeAfter && (
-              <span
-                className={`cig__badge cig__badge--${landingTax.beforeAfter.deltaPct <= 0 ? 'positive' : 'caution'}`}
-              >
-                {landingTax.beforeAfter.deltaPct <= 0
-                  ? `Improved ${Math.abs(landingTax.beforeAfter.deltaPct)} pts`
-                  : `Up ${landingTax.beforeAfter.deltaPct} pts`}
-              </span>
-            )}
-          </div>
-
-          {landingTax.notice && (
-            <p className="cig__notice">{landingTax.notice}</p>
-          )}
-
-          {landingTax.pullRequests.length === 0 ? (
-            <p className="cig__muted">
-              No recent pull requests found for {landingTax.repository}.
-            </p>
-          ) : (
-            <div className="cig__table-wrap">
-              <table className="cig__table">
-                <thead>
-                  <tr>
-                    <th>PR</th>
-                    <th>Author</th>
-                    <th>Build</th>
-                    <th>Post-open</th>
-                    <th>Merge-main</th>
-                    <th>Commit churn %</th>
-                    {landingTax.usageReceiptsJoined > 0 && <th>Turn churn</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {landingTax.pullRequests.map((pr) => {
-                    const churnPct = pr.commitChurnPct ?? pr.landingTaxPct;
-                    return (
-                      <tr key={pr.number}>
-                        <td>
-                          <a
-                            className="cig__link"
-                            href={pr.url}
-                            target="_blank"
-                            rel="noreferrer noopener"
-                          >
-                            #{pr.number}
-                          </a>{' '}
-                          {pr.title}
-                          {pr.commitsTruncated && (
+              {status.notice && status.repositories.length > 0 && (
+                <details className="cig__notice">
+                  <summary>Check status details</summary>
+                  <p>{status.notice}</p>
+                </details>
+              )}
+              {selected ? (
+                <>
+                  <IncidentGraph
+                    key={episodeId(selected)}
+                    episode={selected}
+                    linked={session.linked}
+                  >
+                    <strong>
+                      {past ? 'Past incident' : 'Incident'}{' '}
+                      {selected.issueNumber && '#' + selected.issueNumber}
+                    </strong>
+                    {run && (
+                      <button
+                        className="cig__back"
+                        onClick={() => choose('main')}
+                      >
+                        Latest run <Icon name="right" size={14} />
+                      </button>
+                    )}
+                  </IncidentGraph>
+                  <div
+                    key={'info-' + episodeId(selected)}
+                    className="cig__info"
+                  >
+                    <div className="cig__row">
+                      <div>
+                        <strong>
+                          {past ? (
+                            incident?.recoveryEvidenceIncomplete ? (
+                              'Review recovery'
+                            ) : (
+                              'Recovery verified'
+                            )
+                          ) : incident?.failedJobs[0]?.failedSteps[0] ? (
                             <>
-                              {' '}
-                              <span className="cig__badge cig__badge--caution">
-                                Truncated
+                              Failed step ·{' '}
+                              <span>
+                                {incident.failedJobs[0].failedSteps[0]}
                               </span>
-                            </>
-                          )}
-                        </td>
-                        <td className="cig__mono">{pr.author}</td>
-                        <td className="cig__mono">{pr.buildCommits}</td>
-                        <td className="cig__mono">{pr.postOpenCommits}</td>
-                        <td className="cig__mono">{pr.mergeMainCommits}</td>
-                        <td className="cig__mono">
-                          {churnPct !== null ? (
-                            <>
-                              <span className="cig__bar" aria-hidden="true">
-                                <span
-                                  className="cig__bar-tax"
-                                  style={{
-                                    width: `${Math.min(100, Math.max(0, churnPct))}%`,
-                                  }}
-                                />
-                              </span>
-                              {churnPct}%
                             </>
                           ) : (
-                            <span className="cig__muted">
-                              — ({pr.commitsMissing ? 'no commits' : 'unclassified'})
-                            </span>
+                            incidentName(selected)
                           )}
-                        </td>
-                        {landingTax.usageReceiptsJoined > 0 && (
-                          <td className="cig__mono">
-                            {pr.turnLandingTaxPct !== undefined
-                              ? `${pr.turnLandingTaxPct}% (${pr.buildTurns}/${pr.postOpenTurns})`
-                              : '—'}
-                          </td>
+                        </strong>
+                        {incident?.recoveryEvidenceIncomplete && (
+                          <p role="alert">
+                            Recovery evidence is incomplete. Request operator
+                            review.
+                          </p>
                         )}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      )}
+                        {!!incident?.recoveryJobNames?.length && (
+                          <p>
+                            {past ? 'Required checks ·' : 'Recovery requires'}{' '}
+                            {incident.recoveryJobNames.join(', ')}.
+                          </p>
+                        )}
+                      </div>
+                      {session.linked ? (
+                        <button
+                          className="cig__btn cig__primary"
+                          disabled={!session.canJump}
+                          onClick={() => void session.open()}
+                        >
+                          <Icon name="chat" />
+                          Open agent session
+                        </button>
+                      ) : (
+                        <button
+                          className="cig__btn cig__primary"
+                          disabled={session.pending}
+                          onClick={() =>
+                            void session.open(buildTriagePrompt(selected))
+                          }
+                        >
+                          <Icon name="chat" />
+                          {past ? 'Explain incident' : 'Ask Guardian'}
+                        </button>
+                      )}
+                    </div>
+                    <details>
+                      <summary>
+                        {past
+                          ? 'Incident details'
+                          : 'Incident details & repair tools'}
+                      </summary>
+                      <div className="cig__stack">
+                        <div className="cig__row">
+                          {incident?.runUrl && (
+                            <a
+                              href={incident.runUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              Failed run #{incident.runId} ↗
+                            </a>
+                          )}
+                          {selected.issueUrl && (
+                            <a
+                              href={selected.issueUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              Tracking issue #{selected.issueNumber} ↗
+                            </a>
+                          )}
+                        </div>
+                        <code>{selected.episodeKey}</code>
+                        {incident && (
+                          <p>
+                            Commit {shortSha(incident.headSha)} · Last passing
+                            commit {shortSha(incident.lastGreenSha)}
+                          </p>
+                        )}
+                        {!!incident?.suspectCommits.length && (
+                          <div>
+                            <strong>Suspect commits</strong>
+                            {incident.suspectCommits.map((c) => (
+                              <p key={c.sha}>
+                                <code>{shortSha(c.sha)}</code>{' '}
+                                <span>{c.subject}</span>{' '}
+                                {c.prNumber && ' · PR #' + c.prNumber}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+                        {selected.outcome && (
+                          <p>
+                            Worker report · {selected.outcome.kind} —{' '}
+                            {selected.outcome.summary}
+                          </p>
+                        )}
+                        {!past && (
+                          <>
+                            <p>
+                              {leaseLabel(selected)}{' '}
+                              {selected.lease &&
+                                ' · ' +
+                                  selected.lease.workerId +
+                                  ' until ' +
+                                  formatExpiry(selected.lease.expiresAt)}
+                            </p>
+                            <div className="cig__row">
+                              <button
+                                className="cig__btn"
+                                disabled={
+                                  !!busyAction ||
+                                  (selected.state === 'claimed' &&
+                                    !selected.isMine)
+                                }
+                                onClick={() => void handleClaim(selected)}
+                              >
+                                {busyAction === 'claim'
+                                  ? 'Claiming…'
+                                  : 'Claim locally'}
+                              </button>
+                              {selected.isMine &&
+                                selected.state === 'claimed' && (
+                                  <>
+                                    <select
+                                      aria-label="Release outcome"
+                                      value={releaseOutcome}
+                                      onChange={(e) =>
+                                        setReleaseOutcome(
+                                          e.target.value as
+                                            | ''
+                                            | GuardianOutcomeInput,
+                                        )
+                                      }
+                                    >
+                                      <option value="">Release only</option>
+                                      <option value="fixed">Fixed</option>
+                                      <option value="reverted">Reverted</option>
+                                      <option value="flake">Flake</option>
+                                    </select>
+                                    <button
+                                      className="cig__btn"
+                                      disabled={!!busyAction}
+                                      onClick={() =>
+                                        void handleRelease(selected)
+                                      }
+                                    >
+                                      {busyAction === 'release'
+                                        ? 'Releasing…'
+                                        : 'Release lease'}
+                                    </button>
+                                  </>
+                                )}
+                              <button
+                                className="cig__btn cig__danger"
+                                disabled={
+                                  session.pending ||
+                                  (selected.state === 'claimed' &&
+                                    !selected.isMine)
+                                }
+                                onClick={() =>
+                                  void session.open(buildRevertPrompt(selected))
+                                }
+                              >
+                                Open revert PR
+                              </button>
+                            </div>
+                          </>
+                        )}
+                        {session.linked && (
+                          <button
+                            className="cig__btn"
+                            disabled={session.pending}
+                            onClick={() =>
+                              void session.open(buildTriagePrompt(selected))
+                            }
+                          >
+                            Start a new chat
+                          </button>
+                        )}
+                      </div>
+                    </details>
+                  </div>
+                </>
+              ) : (
+                run && (
+                  <MainGraph
+                    key={run.repository + run.id + '-' + run.attempt}
+                    run={run}
+                  />
+                )
+              )}
+            </section>
+            {!!episodes.length && (
+              <section className="cig__history" aria-label="Incidents">
+                <div className="cig__row">
+                  <h2>
+                    Incidents <span>{episodes.length}</span>
+                  </h2>
+                  <label>
+                    <Icon name="search" size={16} />
+                    <input
+                      type="search"
+                      aria-label="Search incidents"
+                      placeholder="Search"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                    />
+                  </label>
+                </div>
+                {(limited ? matching.slice(0, 3) : matching).map((ep) => {
+                  const resolved = ep.state === 'resolved';
+                  return (
+                    <button
+                      key={episodeId(ep)}
+                      className="cig__episode-btn"
+                      data-tone={resolved ? 'positive' : 'negative'}
+                      aria-pressed={selected === ep}
+                      onClick={() => choose(episodeId(ep))}
+                    >
+                      <Icon name={resolved ? 'check' : 'issue'} />
+                      <strong>{incidentName(ep)}</strong>
+                      {status.repositories.length > 1 && (
+                        <span>{ep.repository}</span>
+                      )}
+                      <span>
+                        {ep.issueNumber
+                          ? '#' + ep.issueNumber
+                          : shortSha(ep.incident?.headSha)}
+                      </span>
+                      <span>{resolved ? 'Resolved' : 'Open'}</span>
+                      <Icon name="right" size={15} />
+                    </button>
+                  );
+                })}
+                {!matching.length && <p>No incidents match your search.</p>}
+                {!query && episodes.length > 3 && (
+                  <button
+                    className="cig__more"
+                    onClick={() => setExpanded(!expanded)}
+                  >
+                    {expanded
+                      ? 'Show fewer'
+                      : 'Show all ' + episodes.length + ' incidents'}
+                  </button>
+                )}
+              </section>
+            )}
+            {activeRepo && (
+              <section className="cig__metrics">
+                <button
+                  aria-expanded={metrics}
+                  onClick={() => setMetrics(!metrics)}
+                >
+                  <Icon name="metrics" />
+                  Pull request metrics
+                  <Icon name="right" size={16} />
+                </button>
+                {metrics && (
+                  <PullRequestMetrics
+                    key={activeRepo + status.checkedAt}
+                    api={api}
+                    repository={activeRepo}
+                  />
+                )}
+              </section>
+            )}
+          </>
+        )}
+      </div>
     </main>
   );
 }

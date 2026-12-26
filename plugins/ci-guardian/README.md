@@ -22,21 +22,25 @@ same protocol from a local Station workspace.
 
 ## Follow a failure
 
-Select a repository and choose **Refresh**. The **Main push** graph shows
-the current commit, jobs from its latest canonical push attempt, and the
-workflow conclusion. Select any node with a click or the keyboard. Use the
-arrows to page through jobs, scroll the map on small screens, and select
-the zoom percentage to reset it. Failures appear first. The graph shows
-how evidence contributes to a result. It does not reconstruct workflow
-dependencies or prove that every expected check ran.
+Select a repository and choose **Refresh**. The pane opens on the first
+unresolved incident, or on the latest main run when there are none. The
+headline always describes main, including while you inspect past incidents.
+A successful workflow can skip a required check. **Recovery still pending**
+means that the repository has yet to confirm recovery.
 
-**Incidents** includes resolved history. Choose an incident to trace the
-failed jobs through its tracker, worker, and recovery decision. A required
-job can come from an earlier failure. A proposed fix leaves recovery
-pending until repository verification. The open count excludes resolved
-issues. The map is a snapshot refreshed with the pane.
+Choose a check to inspect its steps. On an incident, expand **View failure
+log** for the recorded output. The graph follows evidence from the commit to
+the result. It does not infer workflow dependencies. Failures appear first.
+Use the arrows for more checks. Small panes switch to a vertical path.
+**Latest run** returns to the current push from an incident.
 
-**Ask Guardian to triage** and **Open revert PR** start chats with the
+Search **Incidents** by job, issue number, repository, commit subject or SHA.
+Open **Incident details** for GitHub links, suspect commits and worker reports.
+Open incidents also offer claim, revert and release controls there. A worker
+report cannot verify recovery. **Pull request metrics** loads commit churn and
+available turn counts on demand.
+
+**Ask Guardian**, **Explain incident** and **Open revert PR** start chats with the
 installed Guardian agent. **Open agent session** returns to the most recent
 chat launched from this pane for that incident without sending a message.
 A closed chat can reopen once Station has assigned a conversation.

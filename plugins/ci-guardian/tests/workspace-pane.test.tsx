@@ -188,9 +188,9 @@ afterEach(() => {
 
 describe('CiGuardianWorkspace pane', () => {
   it('the packaged pane loads the repository selected in Station settings', async () => {
-    sdk.callTool.mockResolvedValueOnce(SAMPLE_STATUS).mockResolvedValueOnce(SAMPLE_TAX);
+    sdk.callTool.mockResolvedValueOnce(SAMPLE_STATUS);
     render(<CiGuardianPane />);
-    expect(await screen.findByText('Main: Broken')).toBeTruthy();
+    expect(await screen.findByText('One incident needs attention')).toBeTruthy();
     expect(sdk.callTool).toHaveBeenCalledWith(AGENT_ID, TOOL_PREFIX + 'ci_guardian_status', { repository: 'kontourai/demo-app', includeResolved: true, includeMainRun: true });
   });
 
@@ -198,15 +198,23 @@ describe('CiGuardianWorkspace pane', () => {
     const api = createMockApi();
     render(<CiGuardianWorkspace api={api} />);
 
-    expect(await screen.findByText('Main: Broken')).toBeTruthy();
+    expect(await screen.findByText('One incident needs attention')).toBeTruthy();
     expect(screen.getByText(/Recovery requires unit-tests, browser/)).toBeTruthy();
     expect(screen.getByText(/Recovery evidence is incomplete/)).toBeTruthy();
-    expect(screen.getByText('unit-tests')).toBeTruthy();
+    expect(api.landingTax).not.toHaveBeenCalled();
+    expect(screen.queryByText(/FAIL src/)).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:/unit-tests.*Failed/}));
+    fireEvent.click(screen.getByText('View failure log'));
+    expect(screen.getByText(/FAIL src/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Close details'));
+    fireEvent.click(screen.getByText('Incident details & repair tools'));
+    fireEvent.click(screen.getByText('Pull request metrics'));
+    expect(await screen.findByText('PR commit churn')).toBeTruthy();
     expect(screen.getByText('Run vitest')).toBeTruthy();
     expect(
       screen.getByText('feat: tighten route guard (#412)'),
     ).toBeTruthy();
-    expect(screen.getByText('Avg commit churn')).toBeTruthy();
+    expect(screen.getByText(/Avg commit churn/)).toBeTruthy();
     expect(screen.getByText('PR commit churn')).toBeTruthy();
     expect(screen.getByText('Commit churn %')).toBeTruthy();
     expect(screen.getByText(/not token usage/)).toBeTruthy();
@@ -222,6 +230,7 @@ describe('CiGuardianWorkspace pane', () => {
     vi.mocked(api.status).mockResolvedValue({
       ...SAMPLE_STATUS, episodes: [{...SAMPLE_STATUS.episodes[0], state: 'claimed', isMine: true }],
     });
+    fireEvent.click(await screen.findByText('Incident details & repair tools'));
     const claimBtn = await screen.findByRole('button', {
       name: 'Claim locally',
     });
@@ -239,7 +248,7 @@ describe('CiGuardianWorkspace pane', () => {
     );
 
     fireEvent.click(
-      screen.getByRole('button', { name: 'Ask Guardian to triage' }),
+      screen.getByRole('button', { name: 'Ask Guardian' }),
     );
     await waitFor(() => expect(sdk.send).toHaveBeenCalledWith(
       'chat-tab', AGENT_ID, undefined, expect.stringContaining('triage-main-failure'),
@@ -267,9 +276,9 @@ describe('CiGuardianWorkspace pane', () => {
   it('jumps to the exact Guardian chat, then rehydrates its durable conversation without resending', async () => {
     const api = createMockApi();
     const pane = render(<CiGuardianWorkspace api={api} />);
-    expect(await screen.findByText('no session', { exact: false })).toBeTruthy();
+    expect(await screen.findByText('No chat', { exact: false })).toBeTruthy();
     expect(screen.queryByText('Open agent session')).toBeNull();
-    fireEvent.click(screen.getByText('Ask Guardian to triage'));
+    fireEvent.click(screen.getByText('Ask Guardian'));
     const jump = await screen.findByText('Open agent session');
     await waitFor(() => expect(jump.hasAttribute('disabled')).toBe(false));
     fireEvent.click(jump);
@@ -295,7 +304,7 @@ describe('CiGuardianWorkspace pane', () => {
     sdk.send.mockReturnValueOnce(new Promise<void>(resolve => { complete = resolve; }));
     const api = createMockApi();
     render(<CiGuardianWorkspace api={api} />);
-    fireEvent.click(await screen.findByText('Ask Guardian to triage'));
+    fireEvent.click(await screen.findByText('Ask Guardian'));
     fireEvent.click(await screen.findByText('Open agent session'));
     expect(sdk.activate).toHaveBeenCalledWith('chat-tab');
     expect(sdk.send).toHaveBeenCalledTimes(1);
@@ -306,7 +315,7 @@ describe('CiGuardianWorkspace pane', () => {
       episodes: [{ ...SAMPLE_STATUS.episodes[0], repository }],
     });
     fireEvent.change(screen.getByLabelText('GitHub repository'), {target: {value: repository}});
-    fireEvent.click(screen.getByText('Refresh'));
+    fireEvent.click(screen.getByLabelText('Refresh'));
     await waitFor(() => expect(screen.queryByText('Open agent session')).toBeNull());
   });
 
@@ -318,7 +327,7 @@ describe('CiGuardianWorkspace pane', () => {
     render(<CiGuardianWorkspace api={createMockApi({ status: vi.fn().mockResolvedValue({
       ...SAMPLE_STATUS, episodes: [episode],
     }) })} />);
-    fireEvent.click(await screen.findByText('Ask Guardian to triage'));
+    fireEvent.click(await screen.findByText('Ask Guardian'));
     expect(screen.queryByText('Open agent session')).toBeNull();
     expect(sdk.showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
     expect(sdk.launch).not.toHaveBeenCalled();
@@ -337,18 +346,59 @@ describe('CiGuardianWorkspace pane', () => {
         incident: { ...SAMPLE_STATUS.episodes[0].incident, recoveryEvidenceIncomplete: false } }],
     }) });
     render(<CiGuardianWorkspace api={api} />);
-    expect(await screen.findByText('Main: Green')).toBeTruthy();
-    expect(screen.getByText('Open episodes').nextElementSibling?.textContent).toBe('0');
+    expect(await screen.findByText('Main is clear.')).toBeTruthy();
+    expect(screen.queryByText('Run vitest')).toBeNull();
+    expect(screen.queryByText('Lint sources · success')).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:/Lint.*Passed/}));
     expect(screen.getByText('Lint sources · success')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Build.*skipped/ }));
-    expect(screen.getByText('Build · skipped')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Build.*Skipped/ }));
+    expect(screen.getByText('Build · Skipped')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Job inventory/ }));
     expect(screen.getByText(/Some jobs may be missing/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /browser.*required/ }));
+    fireEvent.click(screen.getByRole('button',{name:/unit-tests.*#77/}));
+    expect(screen.queryByText('Lint')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /browser.*Required/ }));
     expect(screen.getByText(/Carried forward/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Recovery.*verified/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Recovery.*Verified/ }));
     expect(screen.getByText(/Repository confirmed recovery/)).toBeTruthy();
-    expect(screen.getByText('Open revert PR').hasAttribute('disabled')).toBe(true);
+    expect(screen.queryByText('Open revert PR')).toBeNull();
+    fireEvent.click(screen.getByText('Latest run'));
+    expect(screen.getByText('Lint')).toBeTruthy();
+  });
+
+  it('keeps an unresolved failure visible when a passing workflow skipped the required check', async () => {
+    const report: GuardianStatusReport = {...SAMPLE_STATUS,
+      mainRun:{repository:'kontourai/demo-app',id:1000,attempt:1,sha:'a'.repeat(40),state:'success',incomplete:false,
+      jobs:[{id:1,name:'unit-tests',state:'skipped',steps:[]}]},
+    };
+    render(<CiGuardianWorkspace api={createMockApi({status:vi.fn().mockResolvedValue(report)})}/>);
+    expect(await screen.findByText('Recovery still pending')).toBeTruthy();
+    expect(screen.getByText(/passed but skipped unit-tests/)).toBeTruthy();
+    expect(screen.queryByText('Recovery verified')).toBeNull();
+    expect(screen.queryByText('View failure log')).toBeNull();
+    fireEvent.click(screen.getByText('Latest run'));
+    expect(screen.getByRole('button',{name:/unit-tests.*Skipped/})).toBeTruthy();
+    expect(screen.getByText('Recovery still pending')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Search incidents'),{target:{value:'nonexistent'}});
+    expect(screen.getByText('No incidents match your search.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Search incidents'),{target:{value:'abc1234'}});
+    fireEvent.click(screen.getByRole('button',{name:/unit-tests.*#77/}));
+    expect(screen.getByText('Ask Guardian')).toBeTruthy();
+  });
+
+  it('replaces the graph and closes the previous log when switching between incidents', async () => {
+    const other = {...SAMPLE_STATUS.episodes[0], episodeKey:'older',issueNumber:76};
+    render(<CiGuardianWorkspace api={createMockApi({status:vi.fn().mockResolvedValue({
+      ...SAMPLE_STATUS, episodes:[...SAMPLE_STATUS.episodes,other],
+    })})}/>);
+    fireEvent.click(await screen.findByRole('button',{name:/unit-tests.*Failed/}));
+    fireEvent.click(screen.getByText('View failure log'));
+    for(const issue of [76,77]) {
+      fireEvent.click(screen.getByRole('button',{name:new RegExp('unit-tests.*#'+issue)}));
+      expect(screen.getAllByRole('region',{name:'Incident flow'})).toHaveLength(1);
+      expect(screen.getByText('Incident #'+issue)).toBeTruthy();
+      expect(screen.queryByText(/FAIL src/)).toBeNull();
+    }
   });
 
   it('pages through large job sets, brings failures forward and zooms the gate map', async () => {
@@ -360,11 +410,12 @@ describe('CiGuardianWorkspace pane', () => {
         repository: 'kontourai/demo-app', sha: 'f'.repeat(40), state: 'failure', incomplete: false, jobs },
     }) });
     render(<CiGuardianWorkspace api={api} />);
-    expect(await screen.findByText('Shard 7 · failure')).toBeTruthy();
-    expect(screen.getByText('7 jobs · 6 skipped')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button',{name:/Shard 7.*Failed/}));
+    expect(screen.getByText('Shard 7 · Failed')).toBeTruthy();
+    expect(screen.getByText('7 checks · 6 skipped')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Next jobs'));
     fireEvent.click(screen.getByRole('button', { name: /Shard 6/ }));
-    expect(screen.getByText('Shard 6 · skipped')).toBeTruthy();
+    expect(screen.getByText('Shard 6 · Skipped')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Zoom out'));
     expect(screen.getByLabelText('Reset zoom').textContent).toBe('75%');
   });
@@ -382,6 +433,7 @@ describe('CiGuardianWorkspace pane', () => {
     });
     render(<CiGuardianWorkspace api={api} />);
 
+    fireEvent.click(await screen.findByText('Incident details & repair tools'));
     fireEvent.click(
       await screen.findByRole('button', { name: 'Claim locally' }),
     );
@@ -419,21 +471,20 @@ describe('CiGuardianWorkspace pane', () => {
     render(<CiGuardianWorkspace api={api} />);
 
     expect(await screen.findByText('Main is clear.')).toBeTruthy();
-    expect(screen.getByText('Main: Green')).toBeTruthy();
+    expect(screen.getByText(/No open incidents/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
 
     expect(
       await screen.findByText(/Couldn't load CI Guardian status/),
     ).toBeTruthy();
-    expect(screen.getByText('Main: Unavailable')).toBeTruthy();
-    expect(screen.queryByText('Main: Green')).toBeNull();
+    expect(screen.getByText('Main CI status is unavailable.')).toBeTruthy();
     expect(screen.queryByText('Main is clear.')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
     expect(await screen.findByText('Main is clear.')).toBeTruthy();
-    expect(screen.getByText('Main: Green')).toBeTruthy();
+    expect(screen.getByText(/No open incidents/)).toBeTruthy();
   });
 
   it('never shows Main is clear for unknown/unavailable states and surfaces truncated/missing churn data and errors', async () => {
@@ -498,10 +549,11 @@ describe('CiGuardianWorkspace pane', () => {
 
     render(<CiGuardianWorkspace api={api} />);
 
-    expect(await screen.findByText('Main: Unknown')).toBeTruthy();
+    expect(await screen.findByText('Main CI status is unknown.')).toBeTruthy();
     expect(screen.getByText('Main CI status is unknown.')).toBeTruthy();
     expect(screen.queryByText('Main is clear.')).toBeNull();
-    expect(screen.getByText('Truncated')).toBeTruthy();
+    fireEvent.click(screen.getByText('Pull request metrics'));
+    expect(await screen.findByText('Truncated')).toBeTruthy();
     expect(screen.getByText('— (no commits)')).toBeTruthy();
     expect(
       screen.getByText(/1 PR\(s\) hit the GitHub commit pagination cap/),
@@ -529,8 +581,8 @@ describe('CiGuardianWorkspace pane', () => {
 
     render(<CiGuardianWorkspace api={api} />);
 
-    expect(await screen.findByText('Main: Unavailable')).toBeTruthy();
-    expect(screen.getByText('Main CI status is unavailable.')).toBeTruthy();
+    expect(await screen.findByText('Main CI status is unavailable.')).toBeTruthy();
+    fireEvent.click(screen.getByText('Pull request metrics'));
     expect(
       await screen.findByText(
         /Couldn't load PR commit churn metrics: GitHub rate limit exceeded/,
