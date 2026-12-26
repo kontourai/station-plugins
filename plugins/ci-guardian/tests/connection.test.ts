@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { it, expect, vi } from 'vitest';
+import { isMergeMainCommit } from '../server/src/landing-tax.js';
 import { readConnection } from '../server/src/connection.js';
 import { depsFromEnv } from '../server/src/server.js';
 
@@ -34,4 +35,11 @@ it('requires opt-in before accessing a selected account and rejects invalid repo
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it('counts only merge commits whose subject names the main branch', () => {
+  expect(isMergeMainCommit("Merge branch 'main' into feature", 2)).toBe(true);
+  expect(isMergeMainCommit("Merge branch 'mainland' into feature", 2)).toBe(false);
+  expect(isMergeMainCommit("Merge branch 'other' into feature", 2)).toBe(false);
+  expect(isMergeMainCommit("Merge branch 'main' into feature", 1)).toBe(false);
 });

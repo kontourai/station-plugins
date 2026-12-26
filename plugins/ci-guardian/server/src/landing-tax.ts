@@ -28,7 +28,7 @@ export interface PullRequestSample {
 }
 
 const MERGE_MAIN_PATTERN =
-  /^Merge (?:branch|remote-tracking branch) ['"]?(?:origin\/)?(?:main|master)['"]?/i;
+  /^Merge (?:branch|remote-tracking branch) ['"]?(?:origin\/)?(?:main|master)['"]?(?:\s|$)/i;
 
 function round1(value: number): number {
   return Math.round(value * 10) / 10;
@@ -39,7 +39,7 @@ export function isMergeMainCommit(
   parentCount: number,
 ): boolean {
   const firstLine = message.split(/\r?\n/, 1)[0]?.trim() ?? '';
-  return parentCount > 1 || MERGE_MAIN_PATTERN.test(firstLine);
+  return parentCount > 1 && MERGE_MAIN_PATTERN.test(firstLine);
 }
 
 function median(values: readonly number[]): number | null {

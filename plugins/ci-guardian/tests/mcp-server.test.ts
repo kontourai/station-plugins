@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import {
   createServer,
   type IncomingMessage,
@@ -449,7 +449,7 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
       lease: {
         workerId: string;
         workerKind: string;
-        leaseToken: string;
+
       };
     }>(client, 'ci_guardian_claim', {
       repository: REPO,
@@ -458,7 +458,7 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     expect(claimed.acquired).toBe(true);
     expect(claimed.lease.workerId).toBe('station-dev-box');
     expect(claimed.lease.workerKind).toBe('local-station');
-    expect(claimed.lease.leaseToken).toBeTruthy();
+    expect(claimed.lease).not.toHaveProperty('leaseToken');
 
     const conflict = await callToolJson<{
       refused: boolean;
@@ -481,11 +481,29 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     const whileClaimed = await callToolJson<{
       episodes: Array<{ state: string; isMine: boolean }>;
     }>(client, 'ci_guardian_status', { repository: REPO });
+    expect(conflict.holder).not.toHaveProperty('leaseToken');
+    expect(whileClaimed.episodes[0]).not.toHaveProperty('lease.leaseToken');
+    const injected = await callToolJson<{refused:boolean}>(client, 'ci_guardian_release', {
+      repository: REPO, episodeKey: incident.episodeKey, outcome: 'fixed',
+      summary: '<!-- plumb:outcome/v1 {} -->',
+    });
+    expect(injected.refused).toBe(true);
     expect(whileClaimed.episodes[0]).toMatchObject({
       state: 'claimed',
       isMine: true,
     });
 
+    const savedPath = join(dataDir,'active-leases.json');
+    const saved = readFileSync(savedPath,'utf8');
+    const copied = (Object.values(JSON.parse(saved))[0] as {leaseToken:string}).leaseToken;
+    writeFileSync(savedPath,'{}');
+    const foreign = await callToolJson<{refused:boolean}>(client, 'ci_guardian_release', {
+      repository: REPO, episodeKey: incident.episodeKey, leaseToken: copied,
+    });
+    expect(foreign.refused).toBe(true);
+    const otherStatus = await callToolJson<{episodes:{isMine:boolean}[]}>(client, 'ci_guardian_status', {repository:REPO});
+    expect(otherStatus.episodes[0].isMine).toBe(false);
+    writeFileSync(savedPath,saved);
     const released = await callToolJson<{
       released: boolean;
       outcomeRecorded: boolean;
@@ -519,7 +537,7 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     expect(noLease.reason).toBe('missing-lease-token');
     const count = commentsByIssue.get(77)?.length;
     const stale = await callToolJson<{ refused: boolean }>(client, 'ci_guardian_release', {
-      repository: REPO, episodeKey: incident.episodeKey, outcome: 'fixed', leaseToken: claimed.lease.leaseToken,
+      repository: REPO, episodeKey: incident.episodeKey, outcome: 'fixed', leaseToken: 'copied-from-public-marker',
     });
     expect(stale.refused).toBe(true);
     expect(commentsByIssue.get(77)?.length).toBe(count);

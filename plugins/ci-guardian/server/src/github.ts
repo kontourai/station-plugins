@@ -8,7 +8,7 @@ import {
 } from '@kontourai/plumb/lease';
 import type { PullRequestSample } from './landing-tax.js';
 import { validateRepository } from './store.js';
-import type { EpisodeStatusView, TrunkHealth } from './types.js';
+import { publicLease, type EpisodeStatusView, type TrunkHealth } from './types.js';
 
 const MAX_API_JSON_BYTES = 4 * 1024 * 1024;
 const EPISODE_MARKER_PREFIX = '<!-- plumb:episode/v1 ';
@@ -228,7 +228,7 @@ export class GuardianGitHubClient {
 
   async listEpisodes(options: {
     readonly repository: string;
-    readonly workerId: string;
+    readonly ownsLease: (episode: string, token: string) => boolean;
     readonly label?: string;
     readonly includeResolved?: boolean;
   }): Promise<EpisodeListResult> {
@@ -274,6 +274,7 @@ export class GuardianGitHubClient {
 
       let statusState: EpisodeStatusView['state'] =
         issue.state === 'closed' ? 'resolved' : 'unclaimed';
+      let isMine = false;
       let lease: EpisodeStatusView['lease'] = null;
       let outcome: EpisodeStatusView['outcome'] = null;
       let issueNumber: number | undefined = issue.number;
@@ -286,7 +287,9 @@ export class GuardianGitHubClient {
           continue;
         }
         statusState = liveStatus.state;
-        lease = liveStatus.lease ?? null;
+        lease = liveStatus.lease ? publicLease(liveStatus.lease) : null;
+        isMine = statusState === 'claimed' && !!liveStatus.lease &&
+          options.ownsLease(episodeKey, liveStatus.lease.leaseToken);
         outcome = liveStatus.outcome ?? null;
         issueNumber = liveStatus.issueNumber ?? issue.number;
         issueUrl = liveStatus.issueUrl ?? issue.html_url;
@@ -305,10 +308,7 @@ export class GuardianGitHubClient {
         incident,
         lease,
         outcome,
-        isMine:
-          statusState === 'claimed' &&
-          lease !== null &&
-          lease.workerId === options.workerId,
+        isMine,
       });
     }
 

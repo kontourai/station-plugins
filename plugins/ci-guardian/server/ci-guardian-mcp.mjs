@@ -29836,6 +29836,11 @@ function readConnection(dataDir, getToken = selectedAccountToken) {
   }
 }
 
+// server/src/types.ts
+function publicLease({ workerId, workerKind, expiresAt }) {
+  return { workerId, workerKind, expiresAt };
+}
+
 // server/src/github.ts
 var MAX_API_JSON_BYTES3 = 4 * 1024 * 1024;
 var EPISODE_MARKER_PREFIX2 = "<!-- plumb:episode/v1 ";
@@ -29982,6 +29987,7 @@ var GuardianGitHubClient = class {
       const episodeKey = incident?.episodeKey ?? extractEpisodeKeyFromBody(issue3.body);
       if (!episodeKey || seenKeys.has(episodeKey)) continue;
       let statusState = issue3.state === "closed" ? "resolved" : "unclaimed";
+      let isMine = false;
       let lease = null;
       let outcome = null;
       let issueNumber = issue3.number;
@@ -29993,7 +29999,8 @@ var GuardianGitHubClient = class {
           continue;
         }
         statusState = liveStatus.state;
-        lease = liveStatus.lease ?? null;
+        lease = liveStatus.lease ? publicLease(liveStatus.lease) : null;
+        isMine = statusState === "claimed" && !!liveStatus.lease && options.ownsLease(episodeKey, liveStatus.lease.leaseToken);
         outcome = liveStatus.outcome ?? null;
         issueNumber = liveStatus.issueNumber ?? issue3.number;
         issueUrl = liveStatus.issueUrl ?? issue3.html_url;
@@ -30010,7 +30017,7 @@ var GuardianGitHubClient = class {
         incident,
         lease,
         outcome,
-        isMine: statusState === "claimed" && lease !== null && lease.workerId === options.workerId
+        isMine
       });
     }
     const health = await this.inferTrunkHealth(repository, episodes);
@@ -30235,13 +30242,13 @@ var GuardianGitHubClient = class {
 };
 
 // server/src/landing-tax.ts
-var MERGE_MAIN_PATTERN = /^Merge (?:branch|remote-tracking branch) ['"]?(?:origin\/)?(?:main|master)['"]?/i;
+var MERGE_MAIN_PATTERN = /^Merge (?:branch|remote-tracking branch) ['"]?(?:origin\/)?(?:main|master)['"]?(?:\s|$)/i;
 function round1(value) {
   return Math.round(value * 10) / 10;
 }
 function isMergeMainCommit(message, parentCount) {
   const firstLine = message.split(/\r?\n/, 1)[0]?.trim() ?? "";
-  return parentCount > 1 || MERGE_MAIN_PATTERN.test(firstLine);
+  return parentCount > 1 && MERGE_MAIN_PATTERN.test(firstLine);
 }
 function median(values) {
   if (values.length === 0) return null;
@@ -30569,7 +30576,7 @@ function createGuardianServer(deps) {
           for (const repo of normalizedRepos) {
             const result = await github.listEpisodes({
               repository: repo,
-              workerId: deps.defaultWorkerId,
+              ownsLease: (episode, token) => localState.getSavedLease(repo, episode)?.leaseToken === token,
               label,
               includeResolved
             });
@@ -30617,9 +30624,9 @@ function createGuardianServer(deps) {
             episodeKey: incident.episodeKey,
             state: status.state,
             incident,
-            lease: status.lease ?? null,
+            lease: status.lease ? publicLease(status.lease) : null,
             outcome: status.outcome ?? null,
-            isMine: status.state === "claimed" && status.lease?.workerId === deps.defaultWorkerId
+            isMine: status.state === "claimed" && !!status.lease && localState.getSavedLease(repo, incident.episodeKey)?.leaseToken === status.lease.leaseToken
           });
         }
       }
@@ -30689,6 +30696,9 @@ function createGuardianServer(deps) {
         if (source === "github" && !(await store.status(episodeKey, deps.now())).issueNumber) {
           throw new Error("A trusted GitHub tracking issue is required before claiming.");
         }
+        if ([resolvedWorkerId, resolvedWorkerKind].some((value) => value.includes("<!-- plumb:"))) {
+          throw new Error("Worker names must not contain incident control markers.");
+        }
         const claim3 = await store.claim({
           episodeKey,
           workerId: resolvedWorkerId,
@@ -30706,7 +30716,7 @@ function createGuardianServer(deps) {
             message,
             repository,
             episodeKey,
-            ...claim3.holder ? { holder: claim3.holder } : {}
+            ...claim3.holder ? { holder: publicLease(claim3.holder) } : {}
           };
           return refused(result2);
         }
@@ -30715,7 +30725,7 @@ function createGuardianServer(deps) {
           acquired: true,
           repository,
           episodeKey,
-          lease: claim3.lease
+          lease: publicLease(claim3.lease)
         };
         return ok(result);
       } catch (error3) {
@@ -30732,11 +30742,10 @@ function createGuardianServer(deps) {
   server.registerTool(
     "ci_guardian_release",
     {
-      description: "Release a claimed lease and optionally record a structured remediation outcome (fixed, reverted or flake). Automatically uses the locally saved lease token when leaseToken is omitted.",
+      description: "Release a claimed lease and optionally record a structured remediation outcome (fixed, reverted or flake). Requires a claim saved by this installation.",
       inputSchema: object2({
         repository: string4().describe("Repository in owner/repo format"),
         episodeKey: string4().min(1).max(256),
-        leaseToken: string4().min(1).max(256).optional(),
         outcome: outcomeEnum.optional(),
         summary: string4().max(4e3).optional(),
         prUrl: string4().url().optional(),
@@ -30748,7 +30757,6 @@ function createGuardianServer(deps) {
     async ({
       repository: rawRepo,
       episodeKey,
-      leaseToken,
       outcome,
       summary,
       prUrl,
@@ -30771,19 +30779,22 @@ function createGuardianServer(deps) {
         return refused(result);
       }
       const saved = localState.getSavedLease(repository, episodeKey);
-      const token = leaseToken?.trim() || saved?.leaseToken;
+      const token = saved?.leaseToken;
       if (!token) {
         const result = {
           refused: true,
           released: false,
           reason: "missing-lease-token",
-          message: `No active local lease token found for ${episodeKey}. Pass leaseToken explicitly or claim the episode first.`,
+          message: `No active local lease token found for ${episodeKey}. Claim the episode on this installation first.`,
           repository,
           episodeKey
         };
         return refused(result);
       }
       try {
+        if ([summary, reason, prUrl].some((value) => value?.includes("<!-- plumb:"))) {
+          throw new Error("Worker text must not contain incident control markers.");
+        }
         const { store } = resolveStore(repository, label);
         let recordedOutcome;
         if (outcome) {

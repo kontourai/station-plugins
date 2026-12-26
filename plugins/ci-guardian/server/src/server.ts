@@ -14,6 +14,7 @@ import { readConnection } from './connection.js';
 import { GuardianGitHubClient } from './github.js';
 import { computeLandingTaxReport } from './landing-tax.js';
 import { LocalGuardianState, validateRepository } from './store.js';
+import { publicLease } from './types.js';
 import type {
   EpisodeStatusView,
   GuardianClaimResult,
@@ -231,7 +232,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
           for (const repo of normalizedRepos) {
             const result = await github.listEpisodes({
               repository: repo,
-              workerId: deps.defaultWorkerId,
+              ownsLease: (episode, token) => localState.getSavedLease(repo, episode)?.leaseToken === token,
               label,
               includeResolved,
             });
@@ -282,11 +283,11 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
             episodeKey: incident.episodeKey,
             state: status.state,
             incident,
-            lease: status.lease ?? null,
+            lease: status.lease ? publicLease(status.lease) : null,
             outcome: status.outcome ?? null,
             isMine:
               status.state === 'claimed' &&
-              status.lease?.workerId === deps.defaultWorkerId,
+              !!status.lease && localState.getSavedLease(repo, incident.episodeKey)?.leaseToken === status.lease.leaseToken,
           });
         }
       }
@@ -374,6 +375,9 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
         if (source === 'github' && !(await store.status(episodeKey, deps.now())).issueNumber) {
           throw new Error('A trusted GitHub tracking issue is required before claiming.');
         }
+        if ([resolvedWorkerId, resolvedWorkerKind].some(value => value.includes('<!-- plumb:'))) {
+          throw new Error('Worker names must not contain incident control markers.');
+        }
         const claim = await store.claim({
           episodeKey,
           workerId: resolvedWorkerId,
@@ -397,7 +401,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
             message,
             repository,
             episodeKey,
-            ...(claim.holder ? { holder: claim.holder } : {}),
+            ...(claim.holder ? { holder: publicLease(claim.holder) } : {}),
           };
           return refused(result);
         }
@@ -407,7 +411,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
           acquired: true,
           repository,
           episodeKey,
-          lease: claim.lease,
+          lease: publicLease(claim.lease),
         };
         return ok(result);
       } catch (error) {
@@ -426,11 +430,10 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
     'ci_guardian_release',
     {
       description:
-        'Release a claimed lease and optionally record a structured remediation outcome (fixed, reverted or flake). Automatically uses the locally saved lease token when leaseToken is omitted.',
+        'Release a claimed lease and optionally record a structured remediation outcome (fixed, reverted or flake). Requires a claim saved by this installation.',
       inputSchema: z.object({
         repository: z.string().describe('Repository in owner/repo format'),
         episodeKey: z.string().min(1).max(256),
-        leaseToken: z.string().min(1).max(256).optional(),
         outcome: outcomeEnum.optional(),
         summary: z.string().max(4000).optional(),
         prUrl: z.string().url().optional(),
@@ -442,7 +445,6 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
     async ({
       repository: rawRepo,
       episodeKey,
-      leaseToken,
       outcome,
       summary,
       prUrl,
@@ -466,14 +468,14 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
       }
 
       const saved = localState.getSavedLease(repository, episodeKey);
-      const token = leaseToken?.trim() || saved?.leaseToken;
+      const token = saved?.leaseToken;
 
       if (!token) {
         const result: GuardianReleaseResult = {
           refused: true,
           released: false,
           reason: 'missing-lease-token',
-          message: `No active local lease token found for ${episodeKey}. Pass leaseToken explicitly or claim the episode first.`,
+          message: `No active local lease token found for ${episodeKey}. Claim the episode on this installation first.`,
           repository,
           episodeKey,
         };
@@ -481,6 +483,9 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
       }
 
       try {
+        if ([summary, reason, prUrl].some(value => value?.includes('<!-- plumb:'))) {
+          throw new Error('Worker text must not contain incident control markers.');
+        }
         const { store } = resolveStore(repository, label);
         let recordedOutcome:
           | Awaited<ReturnType<IncidentLeaseStore['recordOutcome']>>

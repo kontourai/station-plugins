@@ -21,3 +21,7 @@ export type PlumbParity = [
   Assert<IncidentOutcome extends IncidentOutcomeView ? true : false>,
   Assert<IncidentLeaseStatus['state'] extends IncidentLeaseState ? true : false>,
 ];
+
+export function publicLease({ workerId, workerKind, expiresAt }: IncidentLease) {
+  return { workerId, workerKind, expiresAt };
+}

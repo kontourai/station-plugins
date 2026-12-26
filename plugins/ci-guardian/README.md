@@ -42,10 +42,14 @@ same protocol from a local Station workspace.
   structured refusal data rather than `isError`.
 - `ci_guardian_release` (operator-approved): Releases a claimed lease and
   optionally records a structured outcome (`fixed`, `reverted` or `flake`).
-  A current lease token is required for an outcome. Only the repository workflow can verify recovery.
+  A claim saved by this installation is required. The tools omit lease tokens
+  from results. GitHub issue comments are visible to readers, so tokens serve
+  as coordination identifiers. Only the repository workflow can verify recovery.
 - `ci_guardian_landing_tax` (read-only, auto-approved): Measures **PR commit
   churn** (`metric: "commit-churn"`) — post-PR-open commits as a percentage of
-  classified PR commits, merge-main commit count, and before/after trend delta —
+  classified PR commits, estimated main-branch merges, and before/after trend delta —
+  the estimate counts multi-parent commits whose subject names a merge of
+  `main` or `master` and can miss custom commit subjects —
   plus an optional Station usage receipt join for build vs post-open **agent
   turns**. This tool measures commit churn (and optional turn counts), **not**
   token spend. It paginates both pull requests and PR commits and surfaces
