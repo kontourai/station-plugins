@@ -40,8 +40,7 @@ export interface IncidentOutcomeView {
 export type GuardianOutcomeInput =
   | 'fixed'
   | 'reverted'
-  | 'flake'
-  | 'verified-green';
+  | 'flake';
 
 export type TrunkHealth =
   | 'green'

@@ -39,8 +39,8 @@ same protocol from a local Station workspace.
   Expected refusals (`already-claimed`, `conflict`, `already-resolved`) return
   structured refusal data rather than `isError`.
 - `ci_guardian_release` (operator-approved): Releases a claimed lease and
-  optionally records a structured outcome (`fixed`, `reverted`, `flake`, or
-  `verified-green`).
+  optionally records a structured outcome (`fixed`, `reverted` or `flake`).
+  A lease is required. Only the repository workflow can verify recovery.
 - `ci_guardian_landing_tax` (read-only, auto-approved): Measures **PR commit
   churn** (`metric: "commit-churn"`) — post-PR-open commits as a percentage of
   classified PR commits, merge-main commit count, and before/after trend delta —

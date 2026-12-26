@@ -624,7 +624,6 @@ export function CiGuardianWorkspace({
                     <option value="fixed">Fixed</option>
                     <option value="reverted">Reverted</option>
                     <option value="flake">Flake</option>
-                    <option value="verified-green">Verified green</option>
                   </select>
                   <button
                     type="button"

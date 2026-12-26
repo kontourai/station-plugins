@@ -401,7 +401,7 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     ).toBe(true);
   });
 
-  it('runs the full status -> claim -> conflict refusal -> release -> verified-green lifecycle', async () => {
+  it('runs the full status -> claim -> conflict refusal -> release lifecycle and refuses unverified closure', async () => {
     const initial = await callToolJson<{
       source: string;
       trunkHealth: string;
@@ -494,27 +494,20 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     expect(afterMitigation.episodes[0].state).toBe('unclaimed');
     expect(afterMitigation.episodes[0].outcome.kind).toBe('fix-proposed');
 
-    const resolved = await callToolJson<{
-      outcomeRecorded: boolean;
-      outcome: { kind: string };
-    }>(client, 'ci_guardian_release', {
-      repository: REPO,
-      episodeKey: incident.episodeKey,
-      outcome: 'verified-green',
-      summary: 'Main workflow green after revert #413.',
+    const noLease = await callToolJson<{ refused: boolean; reason: string }>(client, 'ci_guardian_release', {
+      repository: REPO, episodeKey: incident.episodeKey, outcome: 'fixed'
     });
-    expect(resolved.outcomeRecorded).toBe(true);
-    expect(resolved.outcome.kind).toBe('verified-green');
-    expect(issues[0].state).toBe('closed');
-
-    const finalStatus = await callToolJson<{
-      trunkHealth: string;
-      episodes: unknown[];
-      dataQuality: { healthVerifiedByCiYml: boolean };
-    }>(client, 'ci_guardian_status', { repository: REPO });
+    expect(noLease.reason).toBe('missing-lease-token');
+    const attempt = await client.callTool({ name:'ci_guardian_release', arguments:{
+      repository: REPO, episodeKey: incident.episodeKey, outcome:'verified-green',leaseToken:'unverified',
+    }});
+    expect(attempt.isError).toBe(true);
+    expect(issues[0].state).toBe('open');
+    // Simulate a separate workflow closing the issue after verification.
+    issues[0].state = 'closed';
+    const finalStatus = await callToolJson<{trunkHealth:string;episodes:unknown[]}>(client,'ci_guardian_status',{repository:REPO});
     expect(finalStatus.trunkHealth).toBe('green');
     expect(finalStatus.episodes).toEqual([]);
-    expect(finalStatus.dataQuality.healthVerifiedByCiYml).toBe(true);
   });
 
   it('computes PR commit churn with merge-main churn, before/after trend, and usage receipt join', async () => {
@@ -714,29 +707,13 @@ describe('plugins/ci-guardian bundled MCP server (offline local state fallback)'
     );
     expect(mitigated.trunkHealth).toBe('degraded');
 
-    // Resolving the last local incident must NOT fail open to green while offline.
-    const resolved = await callToolJson<{ outcomeRecorded: boolean }>(
-      client,
-      'ci_guardian_release',
-      {
-        repository: REPO,
-        episodeKey: localIncident.episodeKey,
-        outcome: 'verified-green',
-        summary: 'Resolved locally.',
-      },
-    );
-    expect(resolved.outcomeRecorded).toBe(true);
-
-    const offlineClear = await callToolJson<{
-      source: string;
-      trunkHealth: string;
-      episodes: unknown[];
-      dataQuality: { healthVerifiedByCiYml: boolean };
-    }>(client, 'ci_guardian_status');
-    expect(offlineClear.source).toBe('local');
-    expect(offlineClear.episodes).toEqual([]);
-    expect(offlineClear.trunkHealth).toBe('unavailable');
-    expect(offlineClear.dataQuality.healthVerifiedByCiYml).toBe(false);
+    const attempt = await client.callTool({ name:'ci_guardian_release', arguments:{
+      repository:REPO,episodeKey:localIncident.episodeKey,outcome:'verified-green',
+    }});
+    expect(attempt.isError).toBe(true);
+    const after = await callToolJson<{trunkHealth:string;episodes:unknown[]}>(client,'ci_guardian_status');
+    expect(after.trunkHealth).toBe('degraded');
+    expect(after.episodes).toHaveLength(1);
   });
 });
 

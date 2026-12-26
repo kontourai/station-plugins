@@ -30189,29 +30189,22 @@ function mapGuardianOutcome(outcome, summaryInput) {
   if (outcome === "fixed") {
     return {
       kind: "fix-proposed",
-      summary: trimmed ? `[fixed] ${trimmed}` : "[fixed] Express fix PR opened.",
-      closeIssue: false
+      summary: trimmed ? `[fixed] ${trimmed}` : "[fixed] Express fix PR opened."
     };
   }
   if (outcome === "reverted") {
     return {
       kind: "fix-proposed",
-      summary: trimmed ? `[reverted] ${trimmed}` : "[reverted] Clean revert PR opened to restore trunk.",
-      closeIssue: false
+      summary: trimmed ? `[reverted] ${trimmed}` : "[reverted] Clean revert PR opened to restore trunk."
     };
   }
   if (outcome === "flake") {
     return {
       kind: "not-reproduced",
-      summary: trimmed ? `[flake] ${trimmed}` : "[flake] Confirmed transient failure; not reproduced on trunk.",
-      closeIssue: false
+      summary: trimmed ? `[flake] ${trimmed}` : "[flake] Confirmed transient failure; not reproduced on trunk."
     };
   }
-  return {
-    kind: "verified-green",
-    summary: trimmed || "Verified main branch green after remediation.",
-    closeIssue: true
-  };
+  throw new Error("Only repository reconciliation can verify recovery.");
 }
 function combineTrunkHealth(levels) {
   if (levels.length === 0) return "unknown";
@@ -30221,7 +30214,7 @@ function combineTrunkHealth(levels) {
   if (levels.includes("unknown")) return "unknown";
   return "green";
 }
-var outcomeEnum = _enum2(["fixed", "reverted", "flake", "verified-green"]);
+var outcomeEnum = _enum2(["fixed", "reverted", "flake"]);
 function createGuardianServer(deps) {
   const server = new McpServer({ name: "ci-guardian", version: VERSION2 });
   const localState = new LocalGuardianState(deps.dataDir);
@@ -30469,7 +30462,7 @@ function createGuardianServer(deps) {
   server.registerTool(
     "ci_guardian_release",
     {
-      description: "Release a claimed lease and optionally record a structured remediation outcome (fixed, reverted, flake, or verified-green). Automatically uses the locally saved lease token when leaseToken is omitted.",
+      description: "Release a claimed lease and optionally record a structured remediation outcome (fixed, reverted or flake). Automatically uses the locally saved lease token when leaseToken is omitted.",
       inputSchema: object2({
         repository: string4().describe("Repository in owner/repo format"),
         episodeKey: string4().min(1).max(256),
@@ -30509,7 +30502,7 @@ function createGuardianServer(deps) {
       }
       const saved = localState.getSavedLease(repository, episodeKey);
       const token = leaseToken?.trim() || saved?.leaseToken;
-      if (!token && !outcome) {
+      if (!token) {
         const result = {
           refused: true,
           released: false,
@@ -30527,7 +30520,7 @@ function createGuardianServer(deps) {
           const mapped = mapGuardianOutcome(outcome, summary);
           recordedOutcome = await store.recordOutcome({
             episodeKey,
-            ...token ? { leaseToken: token } : {},
+            leaseToken: token,
             outcome: {
               kind: mapped.kind,
               summary: mapped.summary,
@@ -30535,42 +30528,36 @@ function createGuardianServer(deps) {
               ...fixSha ? { fixSha } : {},
               workerId: saved?.workerId ?? deps.defaultWorkerId
             },
-            closeIssue: mapped.closeIssue,
+            closeIssue: false,
             now: deps.now()
           });
         }
         let released = false;
-        if (token) {
-          if (outcome === "verified-green") {
-            released = true;
-          } else {
-            const releaseRes = await store.release({
-              episodeKey,
-              leaseToken: token,
-              reason: reason?.trim() || (outcome ? `outcome:${outcome}` : "released-by-operator"),
-              now: deps.now()
-            });
-            if (!releaseRes.released) {
-              if (!recordedOutcome) {
-                const result2 = {
-                  refused: true,
-                  released: false,
-                  reason: releaseRes.reason,
-                  message: `Could not release lease for ${episodeKey} (${releaseRes.reason}).`,
-                  repository,
-                  episodeKey
-                };
-                return refused(result2);
-              }
-              if (releaseRes.reason === "not-found") {
-                released = true;
-              }
-            } else {
-              released = true;
-            }
+        const releaseRes = await store.release({
+          episodeKey,
+          leaseToken: token,
+          reason: reason?.trim() || (outcome ? `outcome:${outcome}` : "released-by-operator"),
+          now: deps.now()
+        });
+        if (!releaseRes.released) {
+          if (!recordedOutcome) {
+            const result2 = {
+              refused: true,
+              released: false,
+              reason: releaseRes.reason,
+              message: `Could not release lease for ${episodeKey} (${releaseRes.reason}).`,
+              repository,
+              episodeKey
+            };
+            return refused(result2);
           }
-          localState.removeSavedLease(repository, episodeKey);
+          if (releaseRes.reason === "not-found") {
+            released = true;
+          }
+        } else {
+          released = true;
         }
+        localState.removeSavedLease(repository, episodeKey);
         const result = {
           released,
           outcomeRecorded: Boolean(recordedOutcome),
