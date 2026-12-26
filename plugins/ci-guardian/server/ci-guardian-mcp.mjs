@@ -10,13 +10,13 @@ var __export = (target, all) => {
 import { homedir, hostname } from "node:os";
 import { join as join3 } from "node:path";
 
-// ../../node_modules/.pnpm/@kontourai+plumb@0.3.4/node_modules/@kontourai/plumb/dist/src/lease.js
+// ../../node_modules/.pnpm/@kontourai+plumb@0.3.5/node_modules/@kontourai/plumb/dist/src/lease.js
 import { setTimeout as delay } from "node:timers/promises";
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 
-// ../../node_modules/.pnpm/@kontourai+plumb@0.3.4/node_modules/@kontourai/plumb/dist/src/incident.js
+// ../../node_modules/.pnpm/@kontourai+plumb@0.3.5/node_modules/@kontourai/plumb/dist/src/incident.js
 var CI_INCIDENT_SCHEMA_VERSION = "ci-incident/v1";
 var MAX_LOG_TAIL_BYTES = 16384;
 var MAX_FAILED_JOBS = 20;
@@ -282,7 +282,7 @@ function extractCiIncidentFromText(text) {
   return null;
 }
 
-// ../../node_modules/.pnpm/@kontourai+plumb@0.3.4/node_modules/@kontourai/plumb/dist/src/lease.js
+// ../../node_modules/.pnpm/@kontourai+plumb@0.3.5/node_modules/@kontourai/plumb/dist/src/lease.js
 var DEFAULT_LEASE_TTL_SECONDS = 1800;
 var MAX_LEASE_TTL_SECONDS = 86400;
 var DEFAULT_GITHUB_INCIDENT_LABEL = "plumb:ci-incident";
@@ -1030,11 +1030,9 @@ var GitHubIssueLeaseStore = class {
     if (matching.filter((issue3) => issue3.state === "open").length > 1) {
       throw new Error("Multiple open tracking issues for this episode. Reconcile duplicates before claiming.");
     }
-    matching.sort((a, b) => {
-      if (a.state !== b.state)
-        return a.state === "open" ? -1 : 1;
-      return a.number - b.number;
-    });
+    if (matching.length > 1) {
+      throw new Error("Multiple tracking issues for this episode. Reconcile the original evidence and leases first.");
+    }
     return matching;
   }
   async listComments(issueNumber) {
@@ -1069,10 +1067,17 @@ var GitHubIssueLeaseStore = class {
     }
     return data;
   }
-  async ensureTrackingIssue(episodeKey, incident) {
+  async ensureTrackingIssue(episodeKey, incident, expectedIssueNumber) {
     const matches = await this.findTrackingIssues(episodeKey);
     const openIssue = matches.find((issue3) => issue3.state === "open");
+    if (expectedIssueNumber !== void 0 && matches[0]?.number !== expectedIssueNumber) {
+      throw new Error("Cannot confirm the expected tracking issue. Refresh status before claiming.");
+    }
     if (openIssue) {
+      if (!incident && expectedIssueNumber !== void 0) {
+        const current = await this.readOpenIssue(openIssue.number, episodeKey);
+        return { issue: current, created: false, resolved: false };
+      }
       if (incident) {
         const current = await this.readOpenIssue(openIssue.number, episodeKey);
         const existing = extractCiIncidentFromText(current.body ?? "");
@@ -1127,6 +1132,7 @@ var GitHubIssueLeaseStore = class {
       if (replayed.outcome?.kind === "verified-green") {
         return { issue: closedIssue, created: false, resolved: true };
       }
+      throw new Error("Closed tracker lacks verified recovery. Reopen the original issue before retrying.");
     }
     const url2 = `${this.apiBaseUrl}/repos/${this.repository}/issues`;
     const { data: createdIssue } = await this.requestJson("POST", url2, "create incident issue", {
@@ -1156,7 +1162,7 @@ var GitHubIssueLeaseStore = class {
     }
     const now = request.now ?? this.nowFn();
     const nowMs = now.getTime();
-    const { issue: issue3, resolved } = await this.ensureTrackingIssue(episodeKey, incident);
+    const { issue: issue3, resolved } = await this.ensureTrackingIssue(episodeKey, incident, request.expectedIssueNumber);
     if (resolved) {
       return deepFreeze2({ acquired: false, reason: "already-resolved" });
     }
@@ -30729,7 +30735,8 @@ function createGuardianServer(deps) {
       const resolvedTtl = ttlSeconds ?? DEFAULT_LEASE_TTL_SECONDS;
       try {
         const { store, source } = resolveStore(repository, label);
-        if (source === "github" && !(await store.status(episodeKey, deps.now())).issueNumber) {
+        const expectedIssueNumber = source === "github" ? (await store.status(episodeKey, deps.now())).issueNumber : void 0;
+        if (source === "github" && !expectedIssueNumber) {
           throw new Error("A trusted GitHub tracking issue is required before claiming.");
         }
         if ([resolvedWorkerId, resolvedWorkerKind].some((value) => value.includes("<!-- plumb:"))) {
@@ -30737,6 +30744,7 @@ function createGuardianServer(deps) {
         }
         const claim3 = await store.claim({
           episodeKey,
+          expectedIssueNumber,
           workerId: resolvedWorkerId,
           workerKind: resolvedWorkerKind,
           ttlSeconds: resolvedTtl,

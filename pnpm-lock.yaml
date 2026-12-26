@@ -12,8 +12,8 @@ importers:
         specifier: 0.3.0
         version: 0.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@kontourai/plumb':
-        specifier: 0.3.4
-        version: 0.3.4
+        specifier: 0.3.5
+        version: 0.3.5
       '@kontourai/station-contracts':
         specifier: 0.8.0
         version: 0.8.0(@ai-sdk/provider@4.0.40)(@kontourai/bearing@0.2.0(playwright@1.65.1))(playwright@1.65.1)(typescript@6.0.3)(zod@4.6.6)
@@ -496,8 +496,8 @@ packages:
       playwright:
         optional: true
 
-  '@kontourai/plumb@0.3.4':
-    resolution: {integrity: sha512-+6MceQQci4frNac+XcszguX+Gb9icYFUy+XI7y7vv1LaMcHhks5E0RnC1116xVIZcKjbYjf26NIHMpnIMO/lkQ==}
+  '@kontourai/plumb@0.3.5':
+    resolution: {integrity: sha512-iEa19qWPThzyt3ysvdRasv/LtLqZ/0Jmxk3Oi6tReW0hkvdwFS/q0v4OWG7mgD3WEwABDsJItR2ZBz3oc8UobQ==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -1844,7 +1844,7 @@ snapshots:
     optionalDependencies:
       playwright: 1.65.1
 
-  '@kontourai/plumb@0.3.4': {}
+  '@kontourai/plumb@0.3.5': {}
 
   '@kontourai/relay@0.2.0(@ai-sdk/provider@4.0.40)(@anthropic-ai/sdk@0.116.0(zod@4.6.6))':
     dependencies:
