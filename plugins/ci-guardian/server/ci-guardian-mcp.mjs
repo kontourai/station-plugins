@@ -10,13 +10,13 @@ var __export = (target, all) => {
 import { homedir, hostname } from "node:os";
 import { join as join3 } from "node:path";
 
-// ../../node_modules/.pnpm/@kontourai+plumb@0.3.2/node_modules/@kontourai/plumb/dist/src/lease.js
+// ../../node_modules/.pnpm/@kontourai+plumb@0.3.3/node_modules/@kontourai/plumb/dist/src/lease.js
 import { setTimeout as delay } from "node:timers/promises";
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 
-// ../../node_modules/.pnpm/@kontourai+plumb@0.3.2/node_modules/@kontourai/plumb/dist/src/incident.js
+// ../../node_modules/.pnpm/@kontourai+plumb@0.3.3/node_modules/@kontourai/plumb/dist/src/incident.js
 var CI_INCIDENT_SCHEMA_VERSION = "ci-incident/v1";
 var MAX_LOG_TAIL_BYTES = 16384;
 var MAX_FAILED_JOBS = 20;
@@ -282,7 +282,7 @@ function extractCiIncidentFromText(text) {
   return null;
 }
 
-// ../../node_modules/.pnpm/@kontourai+plumb@0.3.2/node_modules/@kontourai/plumb/dist/src/lease.js
+// ../../node_modules/.pnpm/@kontourai+plumb@0.3.3/node_modules/@kontourai/plumb/dist/src/lease.js
 var DEFAULT_LEASE_TTL_SECONDS = 1800;
 var MAX_LEASE_TTL_SECONDS = 86400;
 var DEFAULT_GITHUB_INCIDENT_LABEL = "plumb:ci-incident";
@@ -29641,7 +29641,13 @@ function superRefine2(fn, params) {
 
 // server/src/connection.ts
 import { execFileSync } from "node:child_process";
-import { closeSync as closeSync2, constants, fstatSync, openSync as openSync2, readFileSync as readFileSync3 } from "node:fs";
+import {
+  closeSync as closeSync2,
+  constants,
+  fstatSync,
+  openSync as openSync2,
+  readFileSync as readFileSync3
+} from "node:fs";
 import { join as join2 } from "node:path";
 
 // server/src/store.ts
@@ -29782,22 +29788,31 @@ function selectedAccountToken(account) {
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;
   try {
-    return execFileSync("gh", ["auth", "token", "--hostname", "github.com", "--user", account], {
-      env,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 5e3,
-      maxBuffer: 8192,
-      windowsHide: true
-    }).trim();
+    return execFileSync(
+      "gh",
+      ["auth", "token", "--hostname", "github.com", "--user", account],
+      {
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5e3,
+        maxBuffer: 8192,
+        windowsHide: true
+      }
+    ).trim();
   } catch {
-    throw new Error("Cannot read the selected github.com login. Check gh auth status and restart Station.");
+    throw new Error(
+      "Cannot read the selected github.com login. Check gh auth status and restart Station."
+    );
   }
 }
 function readConnection(dataDir, getToken = selectedAccountToken) {
   let fd;
   try {
-    fd = openSync2(join2(dataDir, "github-cli.json"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    fd = openSync2(
+      join2(dataDir, "github-cli.json"),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+    );
   } catch (error3) {
     if (error3.code === "ENOENT") return void 0;
     throw new Error("Cannot open the CI Guardian GitHub CLI configuration.");
@@ -29808,8 +29823,11 @@ function readConnection(dataDir, getToken = selectedAccountToken) {
       throw new Error("Expected a private, owner-only github-cli.json file.");
     }
     const config3 = JSON.parse(readFileSync3(fd, "utf8"));
-    if (typeof config3?.account !== "string" || !/^[a-z0-9][a-z0-9-]{0,38}$/i.test(config3.account) || !Array.isArray(config3.repositories) || !config3.repositories.length || config3.repositories.length > 50) throw new Error("Expected a GitHub account and 1\u201350 repositories.");
-    const repositories = config3.repositories.map((repo) => validateRepository(repo));
+    if (typeof config3?.account !== "string" || !/^[a-z0-9][a-z0-9-]{0,38}$/i.test(config3.account) || !Array.isArray(config3.repositories) || !config3.repositories.length || config3.repositories.length > 50)
+      throw new Error("Expected a GitHub account and 1\u201350 repositories.");
+    const repositories = config3.repositories.map(
+      (repo) => validateRepository(repo)
+    );
     const token = getToken(config3.account);
     if (!token) throw new Error("GitHub CLI returned no credential.");
     return { repositories, token };

@@ -36,7 +36,7 @@
     "esbuild": "0.28.2",
     "playwright": "1.65.1",
     "@kontourai/console-ui": "0.3.0",
-    "@kontourai/plumb": "0.3.2",
+    "@kontourai/plumb": "0.3.3",
     "@modelcontextprotocol/server": "2.5.0",
     "@modelcontextprotocol/client": "2.5.0",
     "zod": "4.6.6"
