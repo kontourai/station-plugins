@@ -8,7 +8,7 @@ var __export = (target, all) => {
 
 // server/src/server.ts
 import { homedir, hostname } from "node:os";
-import { join as join2 } from "node:path";
+import { join as join3 } from "node:path";
 
 // ../../node_modules/.pnpm/@kontourai+plumb@0.3.2/node_modules/@kontourai/plumb/dist/src/lease.js
 import { setTimeout as delay } from "node:timers/promises";
@@ -14971,9 +14971,9 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
       const rhs = this.rhs === void 0 ? "" : ` = ${this.rhs}`;
       return `${varKind} ${this.name}${rhs};` + _n;
     }
-    optimizeNames(names, constants) {
+    optimizeNames(names, constants2) {
       if (!names[this.name.str]) return;
-      if (this.rhs) this.rhs = optimizeExpr(this.rhs, names, constants);
+      if (this.rhs) this.rhs = optimizeExpr(this.rhs, names, constants2);
       return this;
     }
     get names() {
@@ -14990,9 +14990,9 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
     render({ _n }) {
       return `${this.lhs} = ${this.rhs};` + _n;
     }
-    optimizeNames(names, constants) {
+    optimizeNames(names, constants2) {
       if (this.lhs instanceof code_1.Name && !names[this.lhs.str] && !this.sideEffects) return;
-      this.rhs = optimizeExpr(this.rhs, names, constants);
+      this.rhs = optimizeExpr(this.rhs, names, constants2);
       return this;
     }
     get names() {
@@ -15051,8 +15051,8 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
     optimizeNodes() {
       return `${this.code}` ? this : void 0;
     }
-    optimizeNames(names, constants) {
-      this.code = optimizeExpr(this.code, names, constants);
+    optimizeNames(names, constants2) {
+      this.code = optimizeExpr(this.code, names, constants2);
       return this;
     }
     get names() {
@@ -15078,12 +15078,12 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
       }
       return nodes.length > 0 ? this : void 0;
     }
-    optimizeNames(names, constants) {
+    optimizeNames(names, constants2) {
       const { nodes } = this;
       let i = nodes.length;
       while (i--) {
         const n = nodes[i];
-        if (n.optimizeNames(names, constants)) continue;
+        if (n.optimizeNames(names, constants2)) continue;
         subtractNames(names, n.names);
         nodes.splice(i, 1);
       }
@@ -15130,11 +15130,11 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
       if (cond === false || !this.nodes.length) return void 0;
       return this;
     }
-    optimizeNames(names, constants) {
+    optimizeNames(names, constants2) {
       var _a5;
-      this.else = (_a5 = this.else) === null || _a5 === void 0 ? void 0 : _a5.optimizeNames(names, constants);
-      if (!(super.optimizeNames(names, constants) || this.else)) return;
-      this.condition = optimizeExpr(this.condition, names, constants);
+      this.else = (_a5 = this.else) === null || _a5 === void 0 ? void 0 : _a5.optimizeNames(names, constants2);
+      if (!(super.optimizeNames(names, constants2) || this.else)) return;
+      this.condition = optimizeExpr(this.condition, names, constants2);
       return this;
     }
     get names() {
@@ -15156,9 +15156,9 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
     render(opts) {
       return `for(${this.iteration})` + super.render(opts);
     }
-    optimizeNames(names, constants) {
-      if (!super.optimizeNames(names, constants)) return;
-      this.iteration = optimizeExpr(this.iteration, names, constants);
+    optimizeNames(names, constants2) {
+      if (!super.optimizeNames(names, constants2)) return;
+      this.iteration = optimizeExpr(this.iteration, names, constants2);
       return this;
     }
     get names() {
@@ -15193,9 +15193,9 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
     render(opts) {
       return `for(${this.varKind} ${this.name} ${this.loop} ${this.iterable})` + super.render(opts);
     }
-    optimizeNames(names, constants) {
-      if (!super.optimizeNames(names, constants)) return;
-      this.iterable = optimizeExpr(this.iterable, names, constants);
+    optimizeNames(names, constants2) {
+      if (!super.optimizeNames(names, constants2)) return;
+      this.iterable = optimizeExpr(this.iterable, names, constants2);
       return this;
     }
     get names() {
@@ -15234,11 +15234,11 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
       (_b = this.finally) === null || _b === void 0 || _b.optimizeNodes();
       return this;
     }
-    optimizeNames(names, constants) {
+    optimizeNames(names, constants2) {
       var _a5, _b;
-      super.optimizeNames(names, constants);
-      (_a5 = this.catch) === null || _a5 === void 0 || _a5.optimizeNames(names, constants);
-      (_b = this.finally) === null || _b === void 0 || _b.optimizeNames(names, constants);
+      super.optimizeNames(names, constants2);
+      (_a5 = this.catch) === null || _a5 === void 0 || _a5.optimizeNames(names, constants2);
+      (_b = this.finally) === null || _b === void 0 || _b.optimizeNames(names, constants2);
       return this;
     }
     get names() {
@@ -15487,7 +15487,7 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
   function addExprNames(names, from) {
     return from instanceof code_1._CodeOrName ? addNames(names, from.names) : names;
   }
-  function optimizeExpr(expr, names, constants) {
+  function optimizeExpr(expr, names, constants2) {
     if (expr instanceof code_1.Name) return replaceName(expr);
     if (!canOptimize(expr)) return expr;
     return new code_1._Code(expr._items.reduce((items, c) => {
@@ -15497,13 +15497,13 @@ var require_codegen = /* @__PURE__ */ __commonJSMin(((exports) => {
       return items;
     }, []));
     function replaceName(n) {
-      const c = constants[n.str];
+      const c = constants2[n.str];
       if (c === void 0 || names[n.str] !== 1) return n;
       delete names[n.str];
       return c;
     }
     function canOptimize(e) {
-      return e instanceof code_1._Code && e._items.some((c) => c instanceof code_1.Name && names[c.str] === 1 && constants[c.str] !== void 0);
+      return e instanceof code_1._Code && e._items.some((c) => c instanceof code_1.Name && names[c.str] === 1 && constants2[c.str] !== void 0);
     }
   }
   function subtractNames(names, from) {
@@ -29639,6 +29639,11 @@ function superRefine2(fn, params) {
   return _superRefine2(fn, params);
 }
 
+// server/src/connection.ts
+import { execFileSync } from "node:child_process";
+import { closeSync as closeSync2, constants, fstatSync, openSync as openSync2, readFileSync as readFileSync3 } from "node:fs";
+import { join as join2 } from "node:path";
+
 // server/src/store.ts
 import {
   existsSync as existsSync2,
@@ -29743,18 +29748,18 @@ var LocalGuardianState = class {
       return {};
     }
   }
-  readUsageReceipts(explicitPath) {
-    const targetPath = explicitPath?.trim() || this.defaultUsagePath;
+  readUsageReceipts(repository) {
+    const targetPath = this.defaultUsagePath;
     if (!existsSync2(targetPath)) return [];
     try {
       const parsed = JSON.parse(readFileSync2(targetPath, "utf8"));
       const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.receipts) ? parsed.receipts : [];
       const records = [];
       for (const item of list) {
-        if (!item || typeof item !== "object") continue;
-        const buildTurns = Number(item.buildTurns);
-        const postOpenTurns = Number(item.postOpenTurns);
-        if (!Number.isFinite(buildTurns) || !Number.isFinite(postOpenTurns) || buildTurns < 0 || postOpenTurns < 0) {
+        if (typeof item?.repository !== "string" || item.repository.toLowerCase() !== repository.toLowerCase()) continue;
+        const buildTurns = item.buildTurns;
+        const postOpenTurns = item.postOpenTurns;
+        if (!Number.isSafeInteger(item.prNumber) || item.prNumber <= 0 || !Number.isSafeInteger(buildTurns) || !Number.isSafeInteger(postOpenTurns) || buildTurns < 0 || postOpenTurns < 0) {
           continue;
         }
         records.push({
@@ -29770,6 +29775,48 @@ var LocalGuardianState = class {
     }
   }
 };
+
+// server/src/connection.ts
+function selectedAccountToken(account) {
+  const env = { ...process.env, GH_PROMPT_DISABLED: "1" };
+  delete env.GH_TOKEN;
+  delete env.GITHUB_TOKEN;
+  try {
+    return execFileSync("gh", ["auth", "token", "--hostname", "github.com", "--user", account], {
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5e3,
+      maxBuffer: 8192,
+      windowsHide: true
+    }).trim();
+  } catch {
+    throw new Error("Cannot read the selected github.com login. Check gh auth status and restart Station.");
+  }
+}
+function readConnection(dataDir, getToken = selectedAccountToken) {
+  let fd;
+  try {
+    fd = openSync2(join2(dataDir, "github-cli.json"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error3) {
+    if (error3.code === "ENOENT") return void 0;
+    throw new Error("Cannot open the CI Guardian GitHub CLI configuration.");
+  }
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.size > 8192 || process.getuid && (info.uid !== process.getuid() || (info.mode & 63) !== 0)) {
+      throw new Error("Expected a private, owner-only github-cli.json file.");
+    }
+    const config3 = JSON.parse(readFileSync3(fd, "utf8"));
+    if (typeof config3?.account !== "string" || !/^[a-z0-9][a-z0-9-]{0,38}$/i.test(config3.account) || !Array.isArray(config3.repositories) || !config3.repositories.length || config3.repositories.length > 50) throw new Error("Expected a GitHub account and 1\u201350 repositories.");
+    const repositories = config3.repositories.map((repo) => validateRepository(repo));
+    const token = getToken(config3.account);
+    if (!token) throw new Error("GitHub CLI returned no credential.");
+    return { repositories, token };
+  } finally {
+    closeSync2(fd);
+  }
+}
 
 // server/src/github.ts
 var MAX_API_JSON_BYTES3 = 4 * 1024 * 1024;
@@ -30186,7 +30233,8 @@ function median(values) {
   return round1(((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2);
 }
 function findReceipt(pr, receipts) {
-  return receipts.find((r) => r.prNumber === pr.number) ?? receipts.find((r) => r.branch && r.branch === pr.branch);
+  const exact = receipts.filter((r) => r.prNumber === pr.number);
+  return exact.length === 1 ? exact[0] : void 0;
 }
 function computeBeforeAfter(entries) {
   const measured = entries.filter(
@@ -30418,6 +30466,13 @@ function createGuardianServer(deps) {
     fetchImpl: deps.fetchImpl,
     now: deps.now
   });
+  function checkedRepository(raw) {
+    const repo = validateRepository(raw);
+    if (deps.allowedRepositories && !deps.allowedRepositories.some((value) => value.toLowerCase() === repo.toLowerCase())) {
+      throw new Error("The repository is outside the configured GitHub CLI connection.");
+    }
+    return repo;
+  }
   function resolveStore(repository, label) {
     if (deps.githubToken) {
       return {
@@ -30476,7 +30531,7 @@ function createGuardianServer(deps) {
       const normalizedRepos = [];
       for (const raw of rawRepos) {
         try {
-          const valid = validateRepository(raw);
+          const valid = checkedRepository(raw);
           if (!normalizedRepos.includes(valid)) normalizedRepos.push(valid);
         } catch (error3) {
           return refused({
@@ -30554,7 +30609,7 @@ function createGuardianServer(deps) {
       const trunkHealth = unresolved.length > 0 ? unresolved.every(
         (ep) => ep.outcome?.kind === "fix-proposed" || ep.outcome?.kind === "not-reproduced"
       ) ? "degraded" : "broken" : "unavailable";
-      const offlineNotice = "Running in offline local state mode (GITHUB_TOKEN unset). Live canonical main push .github/workflows/ci.yml health is unavailable; set GITHUB_TOKEN to read live GitHub issues and CI.";
+      const offlineNotice = "Running in offline local state mode. Live canonical main push .github/workflows/ci.yml health is unavailable; configure github-cli.json for Station or GITHUB_TOKEN for standalone use.";
       const report = {
         source: "local",
         repositories: normalizedRepos,
@@ -30596,7 +30651,7 @@ function createGuardianServer(deps) {
     }) => {
       let repository;
       try {
-        repository = validateRepository(rawRepo);
+        repository = checkedRepository(rawRepo);
       } catch (error3) {
         const result = {
           refused: true,
@@ -30685,7 +30740,7 @@ function createGuardianServer(deps) {
     }) => {
       let repository;
       try {
-        repository = validateRepository(rawRepo);
+        repository = checkedRepository(rawRepo);
       } catch (error3) {
         const result = {
           refused: true,
@@ -30788,17 +30843,14 @@ function createGuardianServer(deps) {
       inputSchema: object2({
         repository: string4().describe("Repository in owner/repo format"),
         limit: number4().int().min(1).max(30).optional(),
-        state: _enum2(["closed", "open", "all"]).optional(),
-        usageReceiptsPath: string4().max(512).optional().describe(
-          "Optional path to Station usage receipts JSON (defaults to usage-receipts.json in PLUGIN_DATA when present)"
-        )
+        state: _enum2(["closed", "open", "all"]).optional()
       }),
       annotations: { readOnlyHint: true, openWorldHint: true }
     },
-    async ({ repository: rawRepo, limit, state, usageReceiptsPath }) => {
+    async ({ repository: rawRepo, limit, state }) => {
       let repository;
       try {
-        repository = validateRepository(rawRepo);
+        repository = checkedRepository(rawRepo);
       } catch (error3) {
         return refused({
           reason: "invalid-input",
@@ -30807,7 +30859,7 @@ function createGuardianServer(deps) {
       }
       const prLimit = limit ?? 10;
       const prState = state ?? "closed";
-      const usageReceipts = localState.readUsageReceipts(usageReceiptsPath);
+      const usageReceipts = localState.readUsageReceipts(repository);
       if (deps.githubToken) {
         try {
           const { pullRequests, pullsScanTruncated } = await github.listPullRequestsWithCommits({
@@ -30847,7 +30899,7 @@ function createGuardianServer(deps) {
           checkedAt: deps.now().toISOString(),
           requestedPrLimit: prLimit,
           pullsScanTruncated: false,
-          notice: "Computed from local state fixtures (GITHUB_TOKEN unset). Set GITHUB_TOKEN for live GitHub PR commit churn metrics."
+          notice: "Computed from local state fixtures. Connect GitHub CLI in Station or set GITHUB_TOKEN for standalone use."
         })
       );
     }
@@ -30855,9 +30907,10 @@ function createGuardianServer(deps) {
   return server;
 }
 function depsFromEnv(env = process.env) {
-  const dataDir = env.CI_GUARDIAN_DATA_DIR || env.PLUGIN_DATA || join2(homedir(), ".kontour", "ci-guardian");
-  const githubApiUrl = env.CI_GUARDIAN_GITHUB_API_URL || "https://api.github.com";
-  const githubToken = env.GITHUB_TOKEN?.trim() || env.GH_TOKEN?.trim() || void 0;
+  const dataDir = env.PLUGIN_DATA || env.CI_GUARDIAN_DATA_DIR || join3(homedir(), ".kontour", "ci-guardian");
+  const connection = env.PLUGIN_DATA ? readConnection(env.PLUGIN_DATA) : void 0;
+  const githubApiUrl = env.PLUGIN_DATA ? "https://api.github.com" : env.CI_GUARDIAN_GITHUB_API_URL || "https://api.github.com";
+  const githubToken = env.PLUGIN_DATA ? connection?.token : env.GITHUB_TOKEN?.trim() || env.GH_TOKEN?.trim() || void 0;
   const defaultRepositories = (env.CI_GUARDIAN_REPOS ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
   const defaultWorkerId = env.CI_GUARDIAN_WORKER_ID?.trim() || `station-${hostname().replace(/[^A-Za-z0-9._-]/g, "-")}`;
   const fixedNow = env.CI_GUARDIAN_TEST_NOW ? Date.parse(env.CI_GUARDIAN_TEST_NOW) : Number.NaN;
@@ -30866,7 +30919,8 @@ function depsFromEnv(env = process.env) {
     dataDir,
     githubApiUrl,
     githubToken,
-    defaultRepositories,
+    allowedRepositories: connection?.repositories,
+    defaultRepositories: connection?.repositories ?? defaultRepositories,
     defaultWorkerId,
     fetchImpl: globalThis.fetch,
     now

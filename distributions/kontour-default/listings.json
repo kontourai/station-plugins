@@ -173,7 +173,7 @@
             "detail": "Send the failure to the CI Guardian agent to triage it, then release the lease with the outcome."
           }
         ],
-        "setup": "Add a repository in settings. Without a GitHub token the pane keeps local state only. A token with repo and issues scope enables live incidents."
+        "setup": "Configure a Station model and select a repository. Follow the plugin README to opt into a GitHub CLI account for specific repositories. The worker starts offline."
       }
     }
   ],

@@ -14,6 +14,7 @@ import {
   stationApi,
   TOOL_PREFIX,
 } from '../src/api.js';
+import CiGuardianPane from '../src/index.js';
 import { CiGuardianWorkspace } from '../src/CiGuardianWorkspace.js';
 import type { GuardianStatusReport, LandingTaxReport } from '../src/types.js';
 
@@ -24,6 +25,7 @@ const sdk = vi.hoisted(() => ({
 }));
 
 vi.mock('@kontourai/station-sdk', () => ({
+  usePluginSettingsQuery: () => ({ data: { values: { defaultRepository: 'kontourai/demo-app' } } }),
   useSendToChat: (agent: string) => {
     return (prompt: string) => sdk.sendToChat(agent, prompt);
   },
@@ -171,6 +173,13 @@ afterEach(() => {
 });
 
 describe('CiGuardianWorkspace pane', () => {
+  it('the packaged pane loads the repository selected in Station settings', async () => {
+    sdk.callTool.mockResolvedValueOnce(SAMPLE_STATUS).mockResolvedValueOnce(SAMPLE_TAX);
+    render(<CiGuardianPane />);
+    expect(await screen.findByText('Main: Broken')).toBeTruthy();
+    expect(sdk.callTool).toHaveBeenCalledWith(AGENT_ID, TOOL_PREFIX + 'ci_guardian_status', { repository: 'kontourai/demo-app' });
+  });
+
   it('renders broken trunk status, episode details, failed jobs, suspect commits, and PR commit churn table', async () => {
     const api = createMockApi();
     render(<CiGuardianWorkspace api={api} />);

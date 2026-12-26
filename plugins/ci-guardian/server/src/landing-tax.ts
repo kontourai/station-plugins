@@ -54,10 +54,8 @@ function findReceipt(
   pr: PullRequestSample,
   receipts: readonly UsageReceiptRecord[],
 ): UsageReceiptRecord | undefined {
-  return (
-    receipts.find((r) => r.prNumber === pr.number) ??
-    receipts.find((r) => r.branch && r.branch === pr.branch)
-  );
+  const exact = receipts.filter((r) => r.prNumber === pr.number);
+  return exact.length === 1 ? exact[0] : undefined;
 }
 
 function computeBeforeAfter(

@@ -30,8 +30,7 @@ same protocol from a local Station workspace.
     push `.github/workflows/ci.yml` run for the current main SHA can prove `trunkHealth: "green"`.
     Missing `.github/workflows/ci.yml`, no completed non-skipped run, or only
     unrelated checks report `"unknown"`. GitHub Actions API failures or offline
-    local state mode (when `GITHUB_TOKEN` is unset and no local episodes are
-    open) report `"unavailable"`.
+    offline mode with no open local episodes report `"unavailable"`.
   - Recovery checks cover every job in `recoveryJobNames`, including failures
     from earlier runs. When `recoveryEvidenceIncomplete` is true, request
     operator review. The pane shows the outstanding checks and this warning.
@@ -54,7 +53,41 @@ same protocol from a local Station workspace.
   `prsWithTruncatedCommits`, `prsWithMissingCommits`,
   `commitsWithMissingTimestamps`, `usageReceiptsStatus`, `warnings`).
 
-## Environment variables
+## Connect Station to GitHub
+
+The pane calls the installed Agent's tools. Configure a Station model connection
+so that the Agent loads. Reading status does not run a model. Set the default
+repository in the plugin settings or enter it in the pane.
+
+The installed MCP server starts offline. To opt in, sign in using GitHub CLI
+on the Station host. Use an account with access only to the intended repositories.
+Reading status needs repository, contents, Actions and issue read access.
+PR metrics also need pull request read access. Claims and releases need issue
+write access. Station must be able to run `gh` on its PATH.
+
+In the active plugin data directory
+(`<STATION_HOME>/plugins/.data/plugin-ci-guardian/<installation-id>/`), create
+`github-cli.json` as the Station user with owner-only permissions (0600 on Unix).
+Use the directory for the current installation. Enter only the login and the
+repositories that this worker may access.
+
+```json
+{"account":"octocat","repositories":["octocat/example"]}
+```
+
+Restart Station. The server requests the selected github.com account from
+GitHub CLI and keeps the credential in memory. The repository list applies to
+all four tools. It limits plugin requests, not the scopes of the CLI credential.
+The installed server ignores ambient tokens and API URL overrides. Remove
+the file and restart to disconnect. Do not put tokens in plugin settings.
+A previous version exposed a masked setting that Station stored in plaintext.
+Clear any old value and rotate that credential if you used it.
+
+Optional agent turn receipts belong in `usage-receipts.json` in that same
+directory. Each record needs `repository`, `prNumber`, `buildTurns` and
+`postOpenTurns`. Only a unique repository and PR match is counted.
+
+## Standalone MCP environment (without PLUGIN_DATA)
 
 - `GITHUB_TOKEN` (or `GH_TOKEN`): Enables live `GitHubIssueLeaseStore`,
   canonical `main` push `ci.yml` verification, and PR commit churn queries. When

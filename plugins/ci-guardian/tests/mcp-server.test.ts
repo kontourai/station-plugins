@@ -364,8 +364,9 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     writeFileSync(
       join(dataDir, 'usage-receipts.json'),
       JSON.stringify([
-        { prNumber: 401, buildTurns: 4, postOpenTurns: 6 },
-        { branch: 'fix/normalize-headers', buildTurns: 4, postOpenTurns: 1 },
+        { repository: 'another/repo', prNumber: 401, buildTurns: 100, postOpenTurns: 0 },
+        { repository: REPO, prNumber: 401, buildTurns: 4, postOpenTurns: 6 },
+        { repository: REPO, prNumber: 410, branch: 'fix/normalize-headers', buildTurns: 4, postOpenTurns: 1 },
       ]),
       'utf8',
     );
@@ -376,7 +377,6 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
         command: process.execPath,
         args: [SERVER_BUNDLE],
         env: {
-          PLUGIN_DATA: dataDir,
           CI_GUARDIAN_DATA_DIR: dataDir,
           CI_GUARDIAN_GITHUB_API_URL: mockOrigin,
           CI_GUARDIAN_REPOS: REPO,
@@ -677,7 +677,6 @@ describe('plugins/ci-guardian bundled MCP server (offline local state fallback)'
         command: process.execPath,
         args: [SERVER_BUNDLE],
         env: {
-          PLUGIN_DATA: dataDir,
           CI_GUARDIAN_DATA_DIR: dataDir,
           CI_GUARDIAN_WORKER_ID: 'station-offline-box',
           CI_GUARDIAN_TEST_NOW: '2026-12-25T19:00:00.000Z',
@@ -916,7 +915,6 @@ describe('plugins/ci-guardian bundled MCP server (fail-closed health, pagination
         command: process.execPath,
         args: [SERVER_BUNDLE],
         env: {
-          PLUGIN_DATA: dataDir,
           CI_GUARDIAN_DATA_DIR: dataDir,
           CI_GUARDIAN_GITHUB_API_URL: mockOrigin,
           CI_GUARDIAN_REPOS: REPO,

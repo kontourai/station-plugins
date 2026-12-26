@@ -35,13 +35,6 @@
           "description": "GitHub repository in owner/repo format to inspect by default."
         }
       ],
-      "secretReferences": [
-        {
-          "key": "GITHUB_TOKEN",
-          "title": "GitHub token",
-          "description": "Optional token with repo, issues, and actions:read access for GitHubIssueLeaseStore, canonical main push ci.yml health checks, and PR commit churn queries."
-        }
-      ],
       "agents": [
         {
           "slug": "ci-guardian",

@@ -165,8 +165,8 @@ export class LocalGuardianState {
     }
   }
 
-  readUsageReceipts(explicitPath?: string): UsageReceiptRecord[] {
-    const targetPath = explicitPath?.trim() || this.defaultUsagePath;
+  readUsageReceipts(repository: string): UsageReceiptRecord[] {
+    const targetPath = this.defaultUsagePath;
     if (!existsSync(targetPath)) return [];
     try {
       const parsed = JSON.parse(readFileSync(targetPath, 'utf8'));
@@ -177,12 +177,13 @@ export class LocalGuardianState {
           : [];
       const records: UsageReceiptRecord[] = [];
       for (const item of list) {
-        if (!item || typeof item !== 'object') continue;
-        const buildTurns = Number(item.buildTurns);
-        const postOpenTurns = Number(item.postOpenTurns);
+        if (typeof item?.repository !== 'string' || item.repository.toLowerCase() !== repository.toLowerCase()) continue;
+        const buildTurns = item.buildTurns;
+        const postOpenTurns = item.postOpenTurns;
         if (
-          !Number.isFinite(buildTurns) ||
-          !Number.isFinite(postOpenTurns) ||
+          !Number.isSafeInteger(item.prNumber) || item.prNumber <= 0 ||
+          !Number.isSafeInteger(buildTurns) ||
+          !Number.isSafeInteger(postOpenTurns) ||
           buildTurns < 0 ||
           postOpenTurns < 0
         ) {

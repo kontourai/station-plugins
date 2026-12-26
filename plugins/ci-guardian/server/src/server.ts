@@ -10,6 +10,7 @@ import {
 import { McpServer } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import * as z from 'zod/v4';
+import { readConnection } from './connection.js';
 import { GuardianGitHubClient } from './github.js';
 import { computeLandingTaxReport } from './landing-tax.js';
 import { LocalGuardianState, validateRepository } from './store.js';
@@ -28,6 +29,7 @@ export interface GuardianServerDeps {
   readonly dataDir: string;
   readonly githubApiUrl: string;
   readonly githubToken?: string;
+  readonly allowedRepositories?: readonly string[];
   readonly defaultRepositories: readonly string[];
   readonly defaultWorkerId: string;
   readonly fetchImpl: typeof globalThis.fetch;
@@ -111,6 +113,14 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
     fetchImpl: deps.fetchImpl,
     now: deps.now,
   });
+
+  function checkedRepository(raw: string) {
+    const repo = validateRepository(raw);
+    if (deps.allowedRepositories && !deps.allowedRepositories.some(value => value.toLowerCase() === repo.toLowerCase())) {
+      throw new Error('The repository is outside the configured GitHub CLI connection.');
+    }
+    return repo;
+  }
 
   function resolveStore(
     repository: string,
@@ -200,7 +210,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
       const normalizedRepos: string[] = [];
       for (const raw of rawRepos) {
         try {
-          const valid = validateRepository(raw);
+          const valid = checkedRepository(raw);
           if (!normalizedRepos.includes(valid)) normalizedRepos.push(valid);
         } catch (error) {
           return refused({
@@ -293,7 +303,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
             : 'broken'
           : 'unavailable';
       const offlineNotice =
-        'Running in offline local state mode (GITHUB_TOKEN unset). Live canonical main push .github/workflows/ci.yml health is unavailable; set GITHUB_TOKEN to read live GitHub issues and CI.';
+        'Running in offline local state mode. Live canonical main push .github/workflows/ci.yml health is unavailable; configure github-cli.json for Station or GITHUB_TOKEN for standalone use.';
       const report: GuardianStatusReport = {
         source: 'local',
         repositories: normalizedRepos,
@@ -342,7 +352,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
     }) => {
       let repository: string;
       try {
-        repository = validateRepository(rawRepo);
+        repository = checkedRepository(rawRepo);
       } catch (error) {
         const result: GuardianClaimResult = {
           refused: true,
@@ -442,7 +452,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
     }) => {
       let repository: string;
       try {
-        repository = validateRepository(rawRepo);
+        repository = checkedRepository(rawRepo);
       } catch (error) {
         const result: GuardianReleaseResult = {
           refused: true,
@@ -561,20 +571,13 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
         repository: z.string().describe('Repository in owner/repo format'),
         limit: z.number().int().min(1).max(30).optional(),
         state: z.enum(['closed', 'open', 'all']).optional(),
-        usageReceiptsPath: z
-          .string()
-          .max(512)
-          .optional()
-          .describe(
-            'Optional path to Station usage receipts JSON (defaults to usage-receipts.json in PLUGIN_DATA when present)',
-          ),
       }),
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async ({ repository: rawRepo, limit, state, usageReceiptsPath }) => {
+    async ({ repository: rawRepo, limit, state }) => {
       let repository: string;
       try {
-        repository = validateRepository(rawRepo);
+        repository = checkedRepository(rawRepo);
       } catch (error) {
         return refused({
           reason: 'invalid-input',
@@ -584,7 +587,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
 
       const prLimit = limit ?? 10;
       const prState = state ?? 'closed';
-      const usageReceipts = localState.readUsageReceipts(usageReceiptsPath);
+      const usageReceipts = localState.readUsageReceipts(repository);
 
       if (deps.githubToken) {
         try {
@@ -628,7 +631,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
           requestedPrLimit: prLimit,
           pullsScanTruncated: false,
           notice:
-            'Computed from local state fixtures (GITHUB_TOKEN unset). Set GITHUB_TOKEN for live GitHub PR commit churn metrics.',
+            'Computed from local state fixtures. Connect GitHub CLI in Station or set GITHUB_TOKEN for standalone use.',
         }),
       );
     },
@@ -641,12 +644,13 @@ export function depsFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): GuardianServerDeps {
   const dataDir =
-    env.CI_GUARDIAN_DATA_DIR ||
     env.PLUGIN_DATA ||
+    env.CI_GUARDIAN_DATA_DIR ||
     join(homedir(), '.kontour', 'ci-guardian');
-  const githubApiUrl =
+  const connection = env.PLUGIN_DATA ? readConnection(env.PLUGIN_DATA) : undefined;
+  const githubApiUrl = env.PLUGIN_DATA ? 'https://api.github.com' :
     env.CI_GUARDIAN_GITHUB_API_URL || 'https://api.github.com';
-  const githubToken =
+  const githubToken = env.PLUGIN_DATA ? connection?.token :
     env.GITHUB_TOKEN?.trim() || env.GH_TOKEN?.trim() || undefined;
   const defaultRepositories = (env.CI_GUARDIAN_REPOS ?? '')
     .split(',')
@@ -666,7 +670,8 @@ export function depsFromEnv(
     dataDir,
     githubApiUrl,
     githubToken,
-    defaultRepositories,
+    allowedRepositories: connection?.repositories,
+    defaultRepositories: connection?.repositories ?? defaultRepositories,
     defaultWorkerId,
     fetchImpl: globalThis.fetch,
     now,
