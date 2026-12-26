@@ -14,6 +14,29 @@ const MAX_API_JSON_BYTES = 4 * 1024 * 1024;
 const EPISODE_MARKER_PREFIX = '<!-- plumb:episode/v1 ';
 const MARKER_SUFFIX = ' -->';
 
+const CANONICAL_CI_WORKFLOW_FILE = 'ci.yml';
+const CANONICAL_CI_WORKFLOW_PATH = `.github/workflows/${CANONICAL_CI_WORKFLOW_FILE}`;
+const CANONICAL_MAIN_BRANCH = 'main';
+const MAX_ISSUE_PAGES = 5;
+const ISSUES_PER_PAGE = 100;
+const MAX_CI_RUN_PAGES = 3;
+const CI_RUNS_PER_PAGE = 20;
+const MAX_CLOSED_PR_PAGES = 5;
+const MAX_OPEN_PR_PAGES = 2;
+const MAX_PR_COMMIT_PAGES = 3;
+const PR_COMMITS_PER_PAGE = 100;
+const GITHUB_PR_COMMIT_CAP = 250;
+
+class GitHubApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'GitHubApiError';
+    this.status = status;
+  }
+}
+
 interface GitHubIssueRow {
   readonly number: number;
   readonly title?: string;
@@ -45,13 +68,16 @@ interface GitHubPrCommitRow {
 }
 
 interface GitHubWorkflowRunRow {
+  readonly head_sha?: string;
   readonly conclusion?: string | null;
   readonly status?: string | null;
   readonly path?: string | null;
   readonly event?: string | null;
+  readonly head_branch?: string | null;
 }
 
 interface GitHubWorkflowRunsResponse {
+  readonly total_count?: number;
   readonly workflow_runs?: readonly GitHubWorkflowRunRow[];
 }
 
@@ -60,6 +86,20 @@ export interface GitHubClientConfig {
   readonly token?: string;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly now: () => Date;
+}
+
+export interface EpisodeListResult {
+  readonly episodes: EpisodeStatusView[];
+  readonly trunkHealth: TrunkHealth;
+  readonly issuesTruncated: boolean;
+  readonly runsTruncated: boolean;
+  readonly healthVerifiedByCiYml: boolean;
+  readonly warnings: readonly string[];
+}
+
+export interface PullRequestListResult {
+  readonly pullRequests: PullRequestSample[];
+  readonly pullsScanTruncated: boolean;
 }
 
 function extractEpisodeKeyFromBody(
@@ -84,6 +124,32 @@ function extractEpisodeKeyFromBody(
     }
   }
   return extractCiIncidentFromText(body)?.episodeKey ?? null;
+}
+
+function parseHasNextPage(
+  headers: Headers,
+  pageLength: number,
+  perPage: number,
+): boolean {
+  const link = headers.get('link');
+  if (link) {
+    return /<[^>]+>;\s*rel="next"/i.test(link);
+  }
+  return pageLength >= perPage;
+}
+
+function isCanonicalMainPushCiRun(
+  run: GitHubWorkflowRunRow | null | undefined,
+): run is GitHubWorkflowRunRow & { readonly conclusion: string } {
+  return Boolean(
+    run &&
+      run.status === 'completed' &&
+      run.event === 'push' &&
+      run.head_branch === CANONICAL_MAIN_BRANCH &&
+      run.path === CANONICAL_CI_WORKFLOW_PATH &&
+      typeof run.conclusion === 'string' &&
+      run.conclusion !== 'skipped',
+  );
 }
 
 async function readBoundedJson<T>(
@@ -123,18 +189,23 @@ export class GuardianGitHubClient {
     };
   }
 
-  private async getJson<T>(path: string, label: string): Promise<T> {
+  private async getJsonWithMeta<T>(
+    path: string,
+    label: string,
+  ): Promise<{ readonly data: T; readonly headers: Headers }> {
     const response = await this.fetchImpl(`${this.apiBaseUrl}${path}`, {
       method: 'GET',
       headers: this.headers(),
     });
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
-      throw new Error(
+      throw new GitHubApiError(
         `GitHub API GET failed for ${label} (HTTP ${response.status})`,
+        response.status,
       );
     }
-    return readBoundedJson<T>(response, label);
+    const data = await readBoundedJson<T>(response, label);
+    return { data, headers: response.headers };
   }
 
   leaseStore(
@@ -160,23 +231,38 @@ export class GuardianGitHubClient {
     readonly workerId: string;
     readonly label?: string;
     readonly includeResolved?: boolean;
-  }): Promise<{
-    readonly episodes: EpisodeStatusView[];
-    readonly trunkHealth: TrunkHealth;
-  }> {
+  }): Promise<EpisodeListResult> {
     const repository = validateRepository(options.repository);
     const label = options.label?.trim() || DEFAULT_GITHUB_INCIDENT_LABEL;
     const issueState = options.includeResolved ? 'all' : 'open';
-    const issues = await this.getJson<GitHubIssueRow[]>(
-      `/repos/${repository}/issues?state=${issueState}&labels=${encodeURIComponent(label)}&per_page=50&sort=updated&direction=desc`,
-      `incident issues for ${repository}`,
-    );
+    const warnings: string[] = [];
+
+    const issues: GitHubIssueRow[] = [];
+    let issuesTruncated = false;
+    for (let page = 1; page <= MAX_ISSUE_PAGES; page++) {
+      const { data: pageRows, headers } = await this.getJsonWithMeta<
+        GitHubIssueRow[]
+      >(
+        `/repos/${repository}/issues?state=${issueState}&labels=${encodeURIComponent(label)}&per_page=${ISSUES_PER_PAGE}&sort=updated&direction=desc&page=${page}`,
+        `incident issues for ${repository} (page ${page})`,
+      );
+      if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+      issues.push(...pageRows);
+      const hasNext = parseHasNextPage(headers, pageRows.length, ISSUES_PER_PAGE);
+      if (!hasNext) break;
+      if (page === MAX_ISSUE_PAGES) {
+        issuesTruncated = true;
+        warnings.push(
+          `Incident issue scan for ${repository} reached the ${MAX_ISSUE_PAGES * ISSUES_PER_PAGE}-issue pagination cap; older tracking issues may be omitted.`,
+        );
+      }
+    }
 
     const store = this.token ? this.leaseStore(repository, label) : null;
 
     const seenKeys = new Set<string>();
     const episodes: EpisodeStatusView[] = [];
-    for (const issue of Array.isArray(issues) ? issues : []) {
+    for (const issue of issues) {
       if (!issue || issue.pull_request) continue;
       const incident: CiIncident | null = issue.body
         ? extractCiIncidentFromText(issue.body)
@@ -221,14 +307,26 @@ export class GuardianGitHubClient {
       });
     }
 
-    const trunkHealth = await this.inferTrunkHealth(repository, episodes);
-    return { episodes, trunkHealth };
+    const health = await this.inferTrunkHealth(repository, episodes);
+    return {
+      episodes,
+      trunkHealth: issuesTruncated && health.trunkHealth === 'green' ? 'unknown' : health.trunkHealth,
+      issuesTruncated,
+      runsTruncated: health.runsTruncated,
+      healthVerifiedByCiYml: health.healthVerifiedByCiYml,
+      warnings: [...warnings, ...health.warnings],
+    };
   }
 
   private async inferTrunkHealth(
     repository: string,
     episodes: readonly EpisodeStatusView[],
-  ): Promise<TrunkHealth> {
+  ): Promise<{
+    readonly trunkHealth: TrunkHealth;
+    readonly runsTruncated: boolean;
+    readonly healthVerifiedByCiYml: boolean;
+    readonly warnings: readonly string[];
+  }> {
     const unresolved = episodes.filter((ep) => ep.state !== 'resolved');
     if (unresolved.length > 0) {
       const allMitigated = unresolved.every(
@@ -236,60 +334,179 @@ export class GuardianGitHubClient {
           ep.outcome?.kind === 'fix-proposed' ||
           ep.outcome?.kind === 'not-reproduced',
       );
-      return allMitigated ? 'degraded' : 'broken';
+      return {
+        trunkHealth: allMitigated ? 'degraded' : 'broken',
+        runsTruncated: false,
+        healthVerifiedByCiYml: false,
+        warnings: [],
+      };
     }
 
+    let runsTruncated = false;
     try {
-      const runs = await this.getJson<GitHubWorkflowRunsResponse>(
-        `/repos/${repository}/actions/runs?branch=main&event=push&status=completed&per_page=20`,
-        `main workflow runs for ${repository}`,
-      );
-      const completedPushRuns = (
-        Array.isArray(runs.workflow_runs) ? runs.workflow_runs : []
-      ).filter(
-        (run) =>
-          run &&
-          run.status === 'completed' &&
-          (!run.event || run.event === 'push') &&
-          typeof run.conclusion === 'string' &&
-          run.conclusion !== 'skipped',
-      );
-      const latest =
-        completedPushRuns.find(
-          (run) => run.path === '.github/workflows/ci.yml',
-        ) ?? completedPushRuns[0];
-      if (!latest) return 'green';
-      if (latest.conclusion === 'success') return 'green';
-      if (
-        latest.conclusion === 'failure' ||
-        latest.conclusion === 'timed_out'
-      ) {
-        return 'broken';
+      for (let page = 1; page <= MAX_CI_RUN_PAGES; page++) {
+        const { data: runs, headers } =
+          await this.getJsonWithMeta<GitHubWorkflowRunsResponse>(
+            `/repos/${repository}/actions/workflows/${CANONICAL_CI_WORKFLOW_FILE}/runs?branch=${CANONICAL_MAIN_BRANCH}&event=push&status=completed&per_page=${CI_RUNS_PER_PAGE}&page=${page}`,
+            `canonical main push ${CANONICAL_CI_WORKFLOW_FILE} runs for ${repository} (page ${page})`,
+          );
+        const pageRuns = Array.isArray(runs.workflow_runs)
+          ? runs.workflow_runs
+          : [];
+        const latest = pageRuns.find(isCanonicalMainPushCiRun);
+        if (latest) {
+          if (latest.conclusion === 'success') {
+            const { data: tip } = await this.getJsonWithMeta<{ sha?: string }>(
+              `/repos/${repository}/commits/main`,
+              `current main commit for ${repository}`,
+            );
+            if (!latest.head_sha || !/^[a-f0-9]{40}$/i.test(latest.head_sha) || tip.sha !== latest.head_sha) {
+              return {
+                trunkHealth: 'unknown',
+                runsTruncated: false,
+                healthVerifiedByCiYml: false,
+                warnings: ['The successful CI run does not verify the current main commit.'],
+              };
+            }
+            return {
+              trunkHealth: 'green',
+              runsTruncated: false,
+              healthVerifiedByCiYml: true,
+              warnings: [],
+            };
+          }
+          if (
+            latest.conclusion === 'failure' ||
+            latest.conclusion === 'timed_out' ||
+            latest.conclusion === 'startup_failure'
+          ) {
+            return {
+              trunkHealth: 'broken',
+              runsTruncated: false,
+              healthVerifiedByCiYml: true,
+              warnings: [
+                `Latest canonical main push ${CANONICAL_CI_WORKFLOW_PATH} run for ${repository} concluded "${latest.conclusion}".`,
+              ],
+            };
+          }
+          return {
+            trunkHealth: 'degraded',
+            runsTruncated: false,
+            healthVerifiedByCiYml: true,
+            warnings: [
+              `Latest canonical main push ${CANONICAL_CI_WORKFLOW_PATH} run for ${repository} concluded "${latest.conclusion}".`,
+            ],
+          };
+        }
+
+        if (pageRuns.length === 0) break;
+        const hasNext = parseHasNextPage(
+          headers,
+          pageRuns.length,
+          CI_RUNS_PER_PAGE,
+        );
+        if (!hasNext) break;
+        if (page === MAX_CI_RUN_PAGES) {
+          runsTruncated = true;
+        }
       }
-      return 'degraded';
-    } catch {
-      return 'green';
+
+      return {
+        trunkHealth: 'unknown',
+        runsTruncated,
+        healthVerifiedByCiYml: false,
+        warnings: [
+          runsTruncated
+            ? `Scanned ${MAX_CI_RUN_PAGES * CI_RUNS_PER_PAGE} completed ${CANONICAL_CI_WORKFLOW_PATH} push runs on main for ${repository} without finding a non-skipped canonical run (pagination cap reached); trunk health is unknown.`
+            : `No completed non-skipped canonical main push ${CANONICAL_CI_WORKFLOW_PATH} run found for ${repository}; trunk health is unknown.`,
+        ],
+      };
+    } catch (error) {
+      if (error instanceof GitHubApiError && error.status === 404) {
+        return {
+          trunkHealth: 'unknown',
+          runsTruncated: false,
+          healthVerifiedByCiYml: false,
+          warnings: [
+            `Canonical ${CANONICAL_CI_WORKFLOW_PATH} workflow was not found for ${repository}; trunk health is unknown.`,
+          ],
+        };
+      }
+      return {
+        trunkHealth: 'unavailable',
+        runsTruncated: false,
+        healthVerifiedByCiYml: false,
+        warnings: [
+          `GitHub Actions API unavailable for ${repository} (${error instanceof Error ? error.message : String(error)}); trunk health could not be verified.`,
+        ],
+      };
     }
+  }
+
+  private async listPrCommits(
+    repository: string,
+    prNumber: number,
+  ): Promise<{
+    readonly commits: GitHubPrCommitRow[];
+    readonly truncated: boolean;
+  }> {
+    const allCommits: GitHubPrCommitRow[] = [];
+    const seenShas = new Set<string>();
+    let truncated = false;
+
+    for (let page = 1; page <= MAX_PR_COMMIT_PAGES; page++) {
+      const { data: pageRows, headers } = await this.getJsonWithMeta<
+        GitHubPrCommitRow[]
+      >(
+        `/repos/${repository}/pulls/${prNumber}/commits?per_page=${PR_COMMITS_PER_PAGE}&page=${page}`,
+        `commits for ${repository}#${prNumber} (page ${page})`,
+      );
+      if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+      for (const row of pageRows) {
+        if (!row || typeof row.sha !== 'string' || seenShas.has(row.sha)) {
+          continue;
+        }
+        seenShas.add(row.sha);
+        allCommits.push(row);
+      }
+      const hasNext = parseHasNextPage(
+        headers,
+        pageRows.length,
+        PR_COMMITS_PER_PAGE,
+      );
+      if (!hasNext) break;
+      if (page === MAX_PR_COMMIT_PAGES) {
+        truncated = true;
+      }
+    }
+
+    if (allCommits.length >= GITHUB_PR_COMMIT_CAP) {
+      truncated = true;
+    }
+
+    return { commits: allCommits, truncated };
   }
 
   async listPullRequestsWithCommits(options: {
     readonly repository: string;
     readonly limit: number;
     readonly state: 'closed' | 'open' | 'all';
-  }): Promise<PullRequestSample[]> {
+  }): Promise<PullRequestListResult> {
     const repository = validateRepository(options.repository);
     const selected: GitHubPullRow[] = [];
     const seenNumbers = new Set<number>();
+    let pullsScanTruncated = false;
 
     if (options.state === 'closed') {
       const perPage = Math.min(100, Math.max(options.limit * 4, 40));
-      const maxPages = 3;
       for (
         let page = 1;
-        page <= maxPages && selected.length < options.limit;
+        page <= MAX_CLOSED_PR_PAGES && selected.length < options.limit;
         page++
       ) {
-        const pageRows = await this.getJson<GitHubPullRow[]>(
+        const { data: pageRows, headers } = await this.getJsonWithMeta<
+          GitHubPullRow[]
+        >(
           `/repos/${repository}/pulls?state=closed&sort=updated&direction=desc&per_page=${perPage}&page=${page}`,
           `pull requests for ${repository} (page ${page})`,
         );
@@ -302,27 +519,46 @@ export class GuardianGitHubClient {
           selected.push(pr);
           if (selected.length >= options.limit) break;
         }
-        if (pageRows.length < perPage) break;
+        const hasNext = parseHasNextPage(headers, pageRows.length, perPage);
+        if (!hasNext) break;
+        if (page === MAX_CLOSED_PR_PAGES && selected.length < options.limit) {
+          pullsScanTruncated = true;
+        }
       }
     } else {
-      const pulls = await this.getJson<GitHubPullRow[]>(
-        `/repos/${repository}/pulls?state=${options.state}&sort=updated&direction=desc&per_page=${options.limit}`,
-        `pull requests for ${repository}`,
-      );
-      for (const pr of Array.isArray(pulls) ? pulls : []) {
-        if (!pr || typeof pr.number !== 'number') continue;
-        if (seenNumbers.has(pr.number)) continue;
-        seenNumbers.add(pr.number);
-        selected.push(pr);
-        if (selected.length >= options.limit) break;
+      const perPage = Math.min(100, Math.max(options.limit, 1));
+      for (
+        let page = 1;
+        page <= MAX_OPEN_PR_PAGES && selected.length < options.limit;
+        page++
+      ) {
+        const { data: pageRows, headers } = await this.getJsonWithMeta<
+          GitHubPullRow[]
+        >(
+          `/repos/${repository}/pulls?state=${options.state}&sort=updated&direction=desc&per_page=${perPage}&page=${page}`,
+          `pull requests for ${repository} (page ${page})`,
+        );
+        if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+        for (const pr of pageRows) {
+          if (!pr || typeof pr.number !== 'number') continue;
+          if (seenNumbers.has(pr.number)) continue;
+          seenNumbers.add(pr.number);
+          selected.push(pr);
+          if (selected.length >= options.limit) break;
+        }
+        const hasNext = parseHasNextPage(headers, pageRows.length, perPage);
+        if (!hasNext) break;
+        if (page === MAX_OPEN_PR_PAGES && selected.length < options.limit) {
+          pullsScanTruncated = true;
+        }
       }
     }
 
     const samples: PullRequestSample[] = [];
     for (const pr of selected.slice(0, options.limit)) {
-      const commits = await this.getJson<GitHubPrCommitRow[]>(
-        `/repos/${repository}/pulls/${pr.number}/commits?per_page=100`,
-        `commits for ${repository}#${pr.number}`,
+      const { commits, truncated } = await this.listPrCommits(
+        repository,
+        pr.number,
       );
       samples.push({
         number: pr.number,
@@ -334,17 +570,16 @@ export class GuardianGitHubClient {
         branch: pr.head?.ref ?? '',
         createdAt: pr.created_at,
         mergedAt: pr.merged_at ?? null,
-        commits: (Array.isArray(commits) ? commits : []).map((row) => ({
+        commitsTruncated: truncated,
+        commits: commits.map((row) => ({
           sha: row.sha,
           message: row.commit?.message ?? '',
           committedAt:
-            row.commit?.committer?.date ??
-            row.commit?.author?.date ??
-            pr.created_at,
+            row.commit?.committer?.date ?? row.commit?.author?.date ?? null,
           parentCount: Array.isArray(row.parents) ? row.parents.length : 1,
         })),
       });
     }
-    return samples;
+    return { pullRequests: samples, pullsScanTruncated };
   }
 }

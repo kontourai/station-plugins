@@ -1,4 +1,5 @@
 import type {
+  CommitChurnDataQuality,
   GuardianDataSource,
   LandingTaxComparison,
   LandingTaxPrEntry,
@@ -9,7 +10,7 @@ import type {
 export interface PrCommitSample {
   readonly sha: string;
   readonly message: string;
-  readonly committedAt: string;
+  readonly committedAt: string | null;
   readonly parentCount: number;
 }
 
@@ -22,6 +23,7 @@ export interface PullRequestSample {
   readonly branch: string;
   readonly createdAt: string;
   readonly mergedAt: string | null;
+  readonly commitsTruncated?: boolean;
   readonly commits: readonly PrCommitSample[];
 }
 
@@ -40,8 +42,8 @@ export function isMergeMainCommit(
   return parentCount > 1 || MERGE_MAIN_PATTERN.test(firstLine);
 }
 
-function median(values: readonly number[]): number {
-  if (values.length === 0) return 0;
+function median(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   if (sorted.length % 2 === 1) return round1(sorted[mid] ?? 0);
@@ -61,18 +63,23 @@ function findReceipt(
 function computeBeforeAfter(
   entries: readonly LandingTaxPrEntry[],
 ): LandingTaxComparison | null {
-  if (entries.length < 2) return null;
-  const chronological = [...entries].sort(
+  const measured = entries.filter(
+    (entry): entry is LandingTaxPrEntry & { readonly commitChurnPct: number } =>
+      entry.commitChurnPct !== null,
+  );
+  if (measured.length < 2) return null;
+  const chronological = [...measured].sort(
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
   );
   const split = Math.floor(chronological.length / 2);
   const earlier = chronological.slice(0, split);
   const recent = chronological.slice(split);
   const earlierAvgPct = round1(
-    earlier.reduce((sum, item) => sum + item.landingTaxPct, 0) / earlier.length,
+    earlier.reduce((sum, item) => sum + item.commitChurnPct, 0) /
+      earlier.length,
   );
   const recentAvgPct = round1(
-    recent.reduce((sum, item) => sum + item.landingTaxPct, 0) / recent.length,
+    recent.reduce((sum, item) => sum + item.commitChurnPct, 0) / recent.length,
   );
   return {
     earlierAvgPct,
@@ -89,6 +96,8 @@ export function computeLandingTaxReport(options: {
   readonly pullRequests: readonly PullRequestSample[];
   readonly usageReceipts: readonly UsageReceiptRecord[];
   readonly checkedAt: string;
+  readonly requestedPrLimit?: number;
+  readonly pullsScanTruncated?: boolean;
   readonly notice?: string;
 }): LandingTaxReport {
   const entries: LandingTaxPrEntry[] = [];
@@ -97,28 +106,48 @@ export function computeLandingTaxReport(options: {
   let totalPostOpenCommits = 0;
   let totalMergeMainCommits = 0;
   let usageReceiptsJoined = 0;
+  let prsWithTruncatedCommits = 0;
+  let prsWithMissingCommits = 0;
+  let commitsWithMissingTimestamps = 0;
   const turnTaxValues: number[] = [];
 
   for (const pr of options.pullRequests) {
     const createdAtMs = Date.parse(pr.createdAt);
+    let buildCommits = 0;
     let postOpenCommits = 0;
+    let unclassifiedCommits = 0;
     let mergeMainCommits = 0;
     for (const commit of pr.commits) {
-      const committedMs = Date.parse(commit.committedAt);
       const mergeMain = isMergeMainCommit(commit.message, commit.parentCount);
       if (mergeMain) mergeMainCommits += 1;
-      if (
-        Number.isFinite(createdAtMs) &&
-        Number.isFinite(committedMs) &&
-        committedMs > createdAtMs
-      ) {
-        postOpenCommits += 1;
+
+      const committedMs =
+        typeof commit.committedAt === 'string'
+          ? Date.parse(commit.committedAt)
+          : Number.NaN;
+      if (Number.isFinite(createdAtMs) && Number.isFinite(committedMs)) {
+        if (committedMs > createdAtMs) {
+          postOpenCommits += 1;
+        } else {
+          buildCommits += 1;
+        }
+      } else {
+        unclassifiedCommits += 1;
+        commitsWithMissingTimestamps += 1;
       }
     }
+
     const commitCount = pr.commits.length;
-    const buildCommits = Math.max(0, commitCount - postOpenCommits);
-    const landingTaxPct =
-      commitCount > 0 ? round1((postOpenCommits / commitCount) * 100) : 0;
+    const commitsMissing = commitCount === 0;
+    const commitsTruncated = Boolean(pr.commitsTruncated);
+    if (commitsMissing) prsWithMissingCommits += 1;
+    if (commitsTruncated) prsWithTruncatedCommits += 1;
+
+    const classifiedCommits = buildCommits + postOpenCommits;
+    const commitChurnPct =
+      classifiedCommits > 0
+        ? round1((postOpenCommits / classifiedCommits) * 100)
+        : null;
 
     const receipt = findReceipt(pr, options.usageReceipts);
     let turnFields:
@@ -158,17 +187,27 @@ export function computeLandingTaxReport(options: {
       totalCommits: commitCount,
       buildCommits,
       postOpenCommits,
+      unclassifiedCommits,
       mergeMainCommits,
-      landingTaxPct,
+      commitChurnPct,
+      landingTaxPct: commitChurnPct,
+      commitsTruncated,
+      commitsMissing,
       ...(turnFields ?? {}),
     });
   }
 
-  const prTaxes = entries.map((entry) => entry.landingTaxPct);
-  const averageLandingTaxPct =
-    entries.length > 0
-      ? round1(prTaxes.reduce((sum, pct) => sum + pct, 0) / entries.length)
-      : 0;
+  const measuredChurns = entries
+    .map((entry) => entry.commitChurnPct)
+    .filter((pct): pct is number => pct !== null);
+  const measuredPrCount = measuredChurns.length;
+  const averageCommitChurnPct =
+    measuredPrCount > 0
+      ? round1(
+          measuredChurns.reduce((sum, pct) => sum + pct, 0) / measuredPrCount,
+        )
+      : null;
+  const medianCommitChurnPct = median(measuredChurns);
   const averageTurnLandingTaxPct =
     turnTaxValues.length > 0
       ? round1(
@@ -177,21 +216,74 @@ export function computeLandingTaxReport(options: {
         )
       : null;
 
+  const requestedPrLimit = options.requestedPrLimit ?? entries.length;
+  const pullsScanTruncated = Boolean(options.pullsScanTruncated);
+  const usageReceiptsStatus: CommitChurnDataQuality['usageReceiptsStatus'] =
+    entries.length === 0 || usageReceiptsJoined === 0
+      ? 'none'
+      : usageReceiptsJoined < entries.length
+        ? 'partial'
+        : 'complete';
+
+  const warnings: string[] = [];
+  if (pullsScanTruncated) {
+    warnings.push(
+      `PR scan reached the pagination cap after finding ${entries.length} of ${requestedPrLimit} requested PRs; older matching PRs were not scanned.`,
+    );
+  }
+  if (prsWithTruncatedCommits > 0) {
+    warnings.push(
+      `${prsWithTruncatedCommits} PR(s) hit the GitHub commit pagination cap (up to 250 commits); commit churn for those PRs is partial.`,
+    );
+  }
+  if (prsWithMissingCommits > 0) {
+    warnings.push(
+      `${prsWithMissingCommits} PR(s) returned no commit history and were excluded from commit churn averages.`,
+    );
+  }
+  if (commitsWithMissingTimestamps > 0) {
+    warnings.push(
+      `${commitsWithMissingTimestamps} commit(s) lacked valid timestamps and were left unclassified.`,
+    );
+  }
+
+  const dataQuality: CommitChurnDataQuality = {
+    requestedPrLimit,
+    pullsScanTruncated,
+    prsWithTruncatedCommits,
+    prsWithMissingCommits,
+    commitsWithMissingTimestamps,
+    usageReceiptsStatus,
+    warnings,
+  };
+
+  const noticeParts = [
+    ...(options.notice ? [options.notice] : []),
+    ...warnings,
+  ];
+  const combinedNotice =
+    noticeParts.length > 0 ? noticeParts.join(' ') : undefined;
+
   return {
+    metric: 'commit-churn',
     source: options.source,
     repository: options.repository,
     checkedAt: options.checkedAt,
     prCount: entries.length,
+    measuredPrCount,
     totalCommits,
     buildCommits: totalBuildCommits,
     postOpenCommits: totalPostOpenCommits,
     mergeMainCommits: totalMergeMainCommits,
-    averageLandingTaxPct,
-    medianLandingTaxPct: median(prTaxes),
+    averageCommitChurnPct,
+    medianCommitChurnPct,
+    averageLandingTaxPct: averageCommitChurnPct,
+    medianLandingTaxPct: medianCommitChurnPct,
     usageReceiptsJoined,
     averageTurnLandingTaxPct,
     beforeAfter: computeBeforeAfter(entries),
     pullRequests: entries,
-    ...(options.notice ? { notice: options.notice } : {}),
+    dataQuality,
+    ...(combinedNotice ? { notice: combinedNotice } : {}),
   };
 }

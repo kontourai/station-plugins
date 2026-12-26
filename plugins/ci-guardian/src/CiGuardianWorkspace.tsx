@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  useRef,
 } from 'react';
 import type {
   EpisodeStatusView,
@@ -17,9 +18,10 @@ import { AGENT, type CiGuardianApi, stationApi } from './api.js';
 
 const HEALTH_LABEL: Record<TrunkHealth, string> = {
   green: 'Green',
-  degraded: 'Mitigated',
+  degraded: 'Degraded',
   broken: 'Broken',
-  unknown: 'Unconfigured',
+  unknown: 'Unknown',
+  unavailable: 'Unavailable',
 };
 
 const HEALTH_TONE: Record<TrunkHealth, string> = {
@@ -27,6 +29,7 @@ const HEALTH_TONE: Record<TrunkHealth, string> = {
   degraded: 'caution',
   broken: 'negative',
   unknown: 'neutral',
+  unavailable: 'caution',
 };
 
 function leaseBadge(episode: EpisodeStatusView): {
@@ -116,16 +119,21 @@ export function CiGuardianWorkspace({
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [landingTaxError, setLandingTaxError] = useState<string | null>(null);
 
+  const latestLoad = useRef(0);
   const loadAll = useCallback(
-    async (repositoryOverride?: string) => {
-      const targetRepo = (repositoryOverride ?? activeRepo).trim();
+    async (repository: string) => {
+      const id = ++latestLoad.current;
+      const targetRepo = repository.trim();
       setLoading(true);
       setError(null);
+      setLandingTaxError(null);
       try {
         const nextStatus = await api.status(
           targetRepo ? { repository: targetRepo } : {},
         );
+        if (latestLoad.current !== id) return;
         setStatus(nextStatus);
         const resolvedRepo = targetRepo || nextStatus.repositories[0] || '';
         if (resolvedRepo && !targetRepo) {
@@ -148,25 +156,31 @@ export function CiGuardianWorkspace({
               repository: resolvedRepo,
               limit: 10,
             });
-            setLandingTax(tax);
-          } catch {
+            if (latestLoad.current === id) setLandingTax(tax);
+          } catch (taxErr) {
+            if (latestLoad.current !== id) return;
             setLandingTax(null);
+            setLandingTaxError((taxErr as Error).message);
           }
         } else {
           setLandingTax(null);
         }
       } catch (err) {
+        if (latestLoad.current !== id) return;
+        setStatus(null);
+        setLandingTax(null);
         setError((err as Error).message);
       } finally {
-        setLoading(false);
+        if (latestLoad.current === id) setLoading(false);
       }
     },
-    [activeRepo, api],
+    [api],
   );
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    void loadAll(initialRepository);
+    return () => { latestLoad.current++; };
+  }, [loadAll, initialRepository]);
 
   const selected = useMemo(
     () =>
@@ -229,9 +243,15 @@ export function CiGuardianWorkspace({
     }
   }
 
-  const health = status?.trunkHealth ?? 'unknown';
+  const health: TrunkHealth = error
+    ? 'unavailable'
+    : (status?.trunkHealth ?? 'unknown');
   const openCount = status?.episodes.length ?? 0;
   const myLeaseCount = status?.episodes.filter((ep) => ep.isMine).length ?? 0;
+  const avgCommitChurnPct =
+    landingTax?.averageCommitChurnPct ?? landingTax?.averageLandingTaxPct ?? null;
+  const medianCommitChurnPct =
+    landingTax?.medianCommitChurnPct ?? landingTax?.medianLandingTaxPct ?? null;
 
   return (
     <main className="cig" data-testid="ci-guardian-workspace">
@@ -245,7 +265,7 @@ export function CiGuardianWorkspace({
           </div>
           <p className="cig__subtitle">
             Portable ci-incident/v1 tracking, @kontourai/plumb worker leases,
-            and Landing Tax % efficiency.
+            and PR commit churn.
           </p>
         </div>
         <form className="cig__toolbar" onSubmit={onSubmitRepo}>
@@ -271,7 +291,7 @@ export function CiGuardianWorkspace({
           <button
             type="button"
             className="cig__btn"
-            onClick={() => void loadAll()}
+            onClick={() => void loadAll(activeRepo)}
           >
             Retry
           </button>
@@ -286,7 +306,11 @@ export function CiGuardianWorkspace({
           <span className="cig__stat-value">{HEALTH_LABEL[health]}</span>
           <span className="cig__stat-note">
             Source:{' '}
-            {status?.source === 'github' ? 'GitHub Issues' : 'Local state'}
+            {error
+              ? 'Unavailable'
+              : status?.source === 'github'
+                ? 'GitHub (ci.yml + issues)'
+                : 'Local state (offline)'}
           </span>
         </div>
         <div className="cig__stat">
@@ -295,14 +319,18 @@ export function CiGuardianWorkspace({
           <span className="cig__stat-note">{myLeaseCount} claimed locally</span>
         </div>
         <div className="cig__stat">
-          <span className="cig__stat-label">Avg Landing Tax</span>
+          <span className="cig__stat-label">Avg commit churn</span>
           <span className="cig__stat-value">
-            {landingTax ? `${landingTax.averageLandingTaxPct}%` : '—'}
+            {avgCommitChurnPct !== null ? `${avgCommitChurnPct}%` : '—'}
           </span>
           <span className="cig__stat-note">
             {landingTax
-              ? `Median ${landingTax.medianLandingTaxPct}% across ${landingTax.prCount} PRs`
-              : 'Load a repository to measure'}
+              ? avgCommitChurnPct !== null
+                ? `Median ${medianCommitChurnPct}% across ${landingTax.measuredPrCount}/${landingTax.prCount} PRs (commits, not tokens)`
+                : 'No measurable PR commit data'
+              : landingTaxError
+                ? 'Commit churn unavailable'
+                : 'Load a repository to measure'}
           </span>
         </div>
         <div className="cig__stat">
@@ -313,7 +341,7 @@ export function CiGuardianWorkspace({
           <span className="cig__stat-note">
             {landingTax?.beforeAfter
               ? `Trend: ${landingTax.beforeAfter.deltaPct > 0 ? '+' : ''}${landingTax.beforeAfter.deltaPct} pts (${landingTax.beforeAfter.earlierAvgPct}% -> ${landingTax.beforeAfter.recentAvgPct}%)`
-              : 'Post-open rebase/merge commits'}
+              : 'Merge-main commits across sampled PRs'}
           </span>
         </div>
       </section>
@@ -322,16 +350,63 @@ export function CiGuardianWorkspace({
         <section className="cig__empty" aria-busy="true">
           <strong>Loading main-branch incidents…</strong>
           <span>
-            Checking active ci-incident/v1 tracking issues and leases.
+            Checking active ci-incident/v1 tracking issues and canonical main
+            push ci.yml runs.
           </span>
         </section>
       ) : openCount === 0 ? (
         <section className="cig__empty">
-          <strong>Main is clear.</strong>
-          <span>
-            No open ci-incident/v1 episodes found
-            {activeRepo ? ` for ${activeRepo}` : ''}.
-          </span>
+          {health === 'green' ? (
+            <>
+              <strong>Main is clear.</strong>
+              <span>
+                Latest canonical main push .github/workflows/ci.yml run passed
+                and no open ci-incident/v1 episodes were found
+                {activeRepo ? ` for ${activeRepo}` : ''}.
+              </span>
+            </>
+          ) : health === 'broken' ? (
+            <>
+              <strong>Main CI is failing.</strong>
+              <span>
+                No open ci-incident/v1 tracking issue was found yet
+                {activeRepo ? ` for ${activeRepo}` : ''}, but the latest
+                canonical main push .github/workflows/ci.yml run failed.
+              </span>
+            </>
+          ) : health === 'degraded' ? (
+            <>
+              <strong>Main CI is degraded.</strong>
+              <span>
+                No open ci-incident/v1 tracking issue was found
+                {activeRepo ? ` for ${activeRepo}` : ''}, and the latest
+                canonical main push .github/workflows/ci.yml run did not
+                succeed.
+              </span>
+            </>
+          ) : health === 'unavailable' ? (
+            <>
+              <strong>Main CI status is unavailable.</strong>
+              <span>
+                Canonical main push .github/workflows/ci.yml status could not be
+                verified
+                {activeRepo ? ` for ${activeRepo}` : ''}.
+              </span>
+            </>
+          ) : (
+            <>
+              <strong>
+                {activeRepo
+                  ? 'Main CI status is unknown.'
+                  : 'No repository selected.'}
+              </strong>
+              <span>
+                {activeRepo
+                  ? `No completed non-skipped canonical main push .github/workflows/ci.yml run was found for ${activeRepo}.`
+                  : 'Enter a GitHub repository in owner/repo format to inspect trunk health and episodes.'}
+              </span>
+            </>
+          )}
         </section>
       ) : (
         <div className="cig__layout">
@@ -566,19 +641,32 @@ export function CiGuardianWorkspace({
         </div>
       )}
 
+      {landingTaxError && (
+        <section className="cig__panel" aria-labelledby="cig-tax-heading">
+          <div className="cig__panel-head">
+            <h2 id="cig-tax-heading">PR commit churn</h2>
+            <span className="cig__badge cig__badge--caution">Unavailable</span>
+          </div>
+          <p className="cig__notice">
+            Couldn&apos;t load PR commit churn metrics: {landingTaxError}
+          </p>
+        </section>
+      )}
+
       {landingTax && (
         <section className="cig__panel" aria-labelledby="cig-tax-heading">
           <div className="cig__panel-head">
             <div>
-              <h2 id="cig-tax-heading">Landing Tax % efficiency</h2>
+              <h2 id="cig-tax-heading">PR commit churn</h2>
               <p className="cig__muted">
-                Build commits ({landingTax.buildCommits}) vs post-PR-open CI and
-                rebase churn ({landingTax.postOpenCommits} commits,{' '}
+                Commit churn (post-PR-open commits as % of PR commits, not token
+                usage): build commits ({landingTax.buildCommits}) vs
+                post-PR-open commits ({landingTax.postOpenCommits},{' '}
                 {landingTax.mergeMainCommits} merge-main).
                 {landingTax.usageReceiptsJoined > 0 &&
                 landingTax.averageTurnLandingTaxPct !== null
-                  ? ` Turn Landing Tax: ${landingTax.averageTurnLandingTaxPct}% (${landingTax.usageReceiptsJoined} receipt-joined PRs).`
-                  : ''}
+                  ? ` Turn churn from Station usage receipts: ${landingTax.averageTurnLandingTaxPct}% (${landingTax.usageReceiptsJoined}/${landingTax.prCount} PRs; agent turns, not tokens).`
+                  : ' No Station usage receipts joined (turn metrics unavailable).'}
               </p>
             </div>
             {landingTax.beforeAfter && (
@@ -591,6 +679,10 @@ export function CiGuardianWorkspace({
               </span>
             )}
           </div>
+
+          {landingTax.notice && (
+            <p className="cig__notice">{landingTax.notice}</p>
+          )}
 
           {landingTax.pullRequests.length === 0 ? (
             <p className="cig__muted">
@@ -606,48 +698,67 @@ export function CiGuardianWorkspace({
                     <th>Build</th>
                     <th>Post-open</th>
                     <th>Merge-main</th>
-                    <th>Landing Tax %</th>
-                    {landingTax.usageReceiptsJoined > 0 && <th>Turn tax</th>}
+                    <th>Commit churn %</th>
+                    {landingTax.usageReceiptsJoined > 0 && <th>Turn churn</th>}
                   </tr>
                 </thead>
                 <tbody>
-                  {landingTax.pullRequests.map((pr) => (
-                    <tr key={pr.number}>
-                      <td>
-                        <a
-                          className="cig__link"
-                          href={pr.url}
-                          target="_blank"
-                          rel="noreferrer noopener"
-                        >
-                          #{pr.number}
-                        </a>{' '}
-                        {pr.title}
-                      </td>
-                      <td className="cig__mono">{pr.author}</td>
-                      <td className="cig__mono">{pr.buildCommits}</td>
-                      <td className="cig__mono">{pr.postOpenCommits}</td>
-                      <td className="cig__mono">{pr.mergeMainCommits}</td>
-                      <td className="cig__mono">
-                        <span className="cig__bar" aria-hidden="true">
-                          <span
-                            className="cig__bar-tax"
-                            style={{
-                              width: `${Math.min(100, Math.max(0, pr.landingTaxPct))}%`,
-                            }}
-                          />
-                        </span>
-                        {pr.landingTaxPct}%
-                      </td>
-                      {landingTax.usageReceiptsJoined > 0 && (
-                        <td className="cig__mono">
-                          {pr.turnLandingTaxPct !== undefined
-                            ? `${pr.turnLandingTaxPct}% (${pr.buildTurns}/${pr.postOpenTurns})`
-                            : '—'}
+                  {landingTax.pullRequests.map((pr) => {
+                    const churnPct = pr.commitChurnPct ?? pr.landingTaxPct;
+                    return (
+                      <tr key={pr.number}>
+                        <td>
+                          <a
+                            className="cig__link"
+                            href={pr.url}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                          >
+                            #{pr.number}
+                          </a>{' '}
+                          {pr.title}
+                          {pr.commitsTruncated && (
+                            <>
+                              {' '}
+                              <span className="cig__badge cig__badge--caution">
+                                Truncated
+                              </span>
+                            </>
+                          )}
                         </td>
-                      )}
-                    </tr>
-                  ))}
+                        <td className="cig__mono">{pr.author}</td>
+                        <td className="cig__mono">{pr.buildCommits}</td>
+                        <td className="cig__mono">{pr.postOpenCommits}</td>
+                        <td className="cig__mono">{pr.mergeMainCommits}</td>
+                        <td className="cig__mono">
+                          {churnPct !== null ? (
+                            <>
+                              <span className="cig__bar" aria-hidden="true">
+                                <span
+                                  className="cig__bar-tax"
+                                  style={{
+                                    width: `${Math.min(100, Math.max(0, churnPct))}%`,
+                                  }}
+                                />
+                              </span>
+                              {churnPct}%
+                            </>
+                          ) : (
+                            <span className="cig__muted">
+                              — ({pr.commitsMissing ? 'no commits' : 'unclassified'})
+                            </span>
+                          )}
+                        </td>
+                        {landingTax.usageReceiptsJoined > 0 && (
+                          <td className="cig__mono">
+                            {pr.turnLandingTaxPct !== undefined
+                              ? `${pr.turnLandingTaxPct}% (${pr.buildTurns}/${pr.postOpenTurns})`
+                              : '—'}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

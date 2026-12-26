@@ -5,7 +5,7 @@ description: Triage an open ci-incident/v1 main-branch failure by classifying fl
 
 Follow this protocol whenever triaging a failing `main` workflow tracked by `ci-incident/v1`:
 
-1. Read current state with `ci_guardian_status` for the target repository. Identify the open episode, its `episodeKey`, `headSha`, `lastGreenSha`, `failedJobs`, and `suspectCommits`.
+1. Read current state with `ci_guardian_status` for the target repository (defaults to the Plumb canonical label `plumb:ci-incident`). Identify the open episode, its `episodeKey`, `headSha`, `lastGreenSha`, `failedJobs`, and `suspectCommits`, and note whether `trunkHealth` is `unknown` or `unavailable` (never assume green without a passing canonical `main` push `.github/workflows/ci.yml` run).
 2. Check lease ownership first. If another worker already holds an active lease (`state: "claimed"` and not yours), report the holder and expiry instead of starting parallel remediation.
 3. Classify the failure before editing anything:
    - Inspect `failedJobs[].failedSteps` and `failedJobs[].logTail`.

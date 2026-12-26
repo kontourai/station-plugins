@@ -18,4 +18,4 @@ Follow this protocol to restore a broken `main` branch safely:
    - the culprit commit or PR, and
    - the exact local verification command and result.
 6. Call `ci_guardian_release` with the matching `outcome` (`reverted`, `fixed`, `flake`, or `verified-green`), a one-paragraph `summary`, and `prUrl` / `fixSha` when available.
-7. Optionally call `ci_guardian_landing_tax` after recovery to report how trunk health affected post-open PR churn.
+7. Optionally call `ci_guardian_landing_tax` after recovery to report how trunk health affected post-open PR commit churn (a commit-based metric plus optional Station agent-turn receipts, not token usage; include any `dataQuality` truncation or missing-data warnings).

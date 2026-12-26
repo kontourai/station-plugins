@@ -29585,6 +29585,26 @@ var LocalGuardianState = class {
 var MAX_API_JSON_BYTES3 = 4 * 1024 * 1024;
 var EPISODE_MARKER_PREFIX2 = "<!-- plumb:episode/v1 ";
 var MARKER_SUFFIX3 = " -->";
+var CANONICAL_CI_WORKFLOW_FILE = "ci.yml";
+var CANONICAL_CI_WORKFLOW_PATH = `.github/workflows/${CANONICAL_CI_WORKFLOW_FILE}`;
+var CANONICAL_MAIN_BRANCH = "main";
+var MAX_ISSUE_PAGES = 5;
+var ISSUES_PER_PAGE = 100;
+var MAX_CI_RUN_PAGES = 3;
+var CI_RUNS_PER_PAGE = 20;
+var MAX_CLOSED_PR_PAGES = 5;
+var MAX_OPEN_PR_PAGES = 2;
+var MAX_PR_COMMIT_PAGES = 3;
+var PR_COMMITS_PER_PAGE = 100;
+var GITHUB_PR_COMMIT_CAP = 250;
+var GitHubApiError = class extends Error {
+  status;
+  constructor(message, status) {
+    super(message);
+    this.name = "GitHubApiError";
+    this.status = status;
+  }
+};
 function extractEpisodeKeyFromBody(body) {
   if (!body) return null;
   const start = body.indexOf(EPISODE_MARKER_PREFIX2);
@@ -29602,6 +29622,18 @@ function extractEpisodeKeyFromBody(body) {
     }
   }
   return extractCiIncidentFromText(body)?.episodeKey ?? null;
+}
+function parseHasNextPage(headers, pageLength, perPage) {
+  const link = headers.get("link");
+  if (link) {
+    return /<[^>]+>;\s*rel="next"/i.test(link);
+  }
+  return pageLength >= perPage;
+}
+function isCanonicalMainPushCiRun(run) {
+  return Boolean(
+    run && run.status === "completed" && run.event === "push" && run.head_branch === CANONICAL_MAIN_BRANCH && run.path === CANONICAL_CI_WORKFLOW_PATH && typeof run.conclusion === "string" && run.conclusion !== "skipped"
+  );
 }
 async function readBoundedJson2(response, label) {
   const text = await response.text();
@@ -29633,7 +29665,7 @@ var GuardianGitHubClient = class {
       ...this.token ? { Authorization: `Bearer ${this.token}` } : {}
     };
   }
-  async getJson(path2, label) {
+  async getJsonWithMeta(path2, label) {
     const response = await this.fetchImpl(`${this.apiBaseUrl}${path2}`, {
       method: "GET",
       headers: this.headers()
@@ -29641,11 +29673,13 @@ var GuardianGitHubClient = class {
     if (!response.ok) {
       await response.body?.cancel().catch(() => {
       });
-      throw new Error(
-        `GitHub API GET failed for ${label} (HTTP ${response.status})`
+      throw new GitHubApiError(
+        `GitHub API GET failed for ${label} (HTTP ${response.status})`,
+        response.status
       );
     }
-    return readBoundedJson2(response, label);
+    const data = await readBoundedJson2(response, label);
+    return { data, headers: response.headers };
   }
   leaseStore(repository, label = DEFAULT_GITHUB_INCIDENT_LABEL) {
     const repo = validateRepository(repository);
@@ -29665,14 +29699,29 @@ var GuardianGitHubClient = class {
     const repository = validateRepository(options.repository);
     const label = options.label?.trim() || DEFAULT_GITHUB_INCIDENT_LABEL;
     const issueState = options.includeResolved ? "all" : "open";
-    const issues = await this.getJson(
-      `/repos/${repository}/issues?state=${issueState}&labels=${encodeURIComponent(label)}&per_page=50&sort=updated&direction=desc`,
-      `incident issues for ${repository}`
-    );
+    const warnings = [];
+    const issues = [];
+    let issuesTruncated = false;
+    for (let page = 1; page <= MAX_ISSUE_PAGES; page++) {
+      const { data: pageRows, headers } = await this.getJsonWithMeta(
+        `/repos/${repository}/issues?state=${issueState}&labels=${encodeURIComponent(label)}&per_page=${ISSUES_PER_PAGE}&sort=updated&direction=desc&page=${page}`,
+        `incident issues for ${repository} (page ${page})`
+      );
+      if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+      issues.push(...pageRows);
+      const hasNext = parseHasNextPage(headers, pageRows.length, ISSUES_PER_PAGE);
+      if (!hasNext) break;
+      if (page === MAX_ISSUE_PAGES) {
+        issuesTruncated = true;
+        warnings.push(
+          `Incident issue scan for ${repository} reached the ${MAX_ISSUE_PAGES * ISSUES_PER_PAGE}-issue pagination cap; older tracking issues may be omitted.`
+        );
+      }
+    }
     const store = this.token ? this.leaseStore(repository, label) : null;
     const seenKeys = /* @__PURE__ */ new Set();
     const episodes = [];
-    for (const issue3 of Array.isArray(issues) ? issues : []) {
+    for (const issue3 of issues) {
       if (!issue3 || issue3.pull_request) continue;
       const incident = issue3.body ? extractCiIncidentFromText(issue3.body) : null;
       const episodeKey = incident?.episodeKey ?? extractEpisodeKeyFromBody(issue3.body);
@@ -29705,8 +29754,15 @@ var GuardianGitHubClient = class {
         isMine: statusState === "claimed" && lease !== null && lease.workerId === options.workerId
       });
     }
-    const trunkHealth = await this.inferTrunkHealth(repository, episodes);
-    return { episodes, trunkHealth };
+    const health = await this.inferTrunkHealth(repository, episodes);
+    return {
+      episodes,
+      trunkHealth: issuesTruncated && health.trunkHealth === "green" ? "unknown" : health.trunkHealth,
+      issuesTruncated,
+      runsTruncated: health.runsTruncated,
+      healthVerifiedByCiYml: health.healthVerifiedByCiYml,
+      warnings: [...warnings, ...health.warnings]
+    };
   }
   async inferTrunkHealth(repository, episodes) {
     const unresolved = episodes.filter((ep) => ep.state !== "resolved");
@@ -29714,38 +29770,143 @@ var GuardianGitHubClient = class {
       const allMitigated = unresolved.every(
         (ep) => ep.outcome?.kind === "fix-proposed" || ep.outcome?.kind === "not-reproduced"
       );
-      return allMitigated ? "degraded" : "broken";
+      return {
+        trunkHealth: allMitigated ? "degraded" : "broken",
+        runsTruncated: false,
+        healthVerifiedByCiYml: false,
+        warnings: []
+      };
     }
+    let runsTruncated = false;
     try {
-      const runs = await this.getJson(
-        `/repos/${repository}/actions/runs?branch=main&event=push&status=completed&per_page=20`,
-        `main workflow runs for ${repository}`
-      );
-      const completedPushRuns = (Array.isArray(runs.workflow_runs) ? runs.workflow_runs : []).filter(
-        (run) => run && run.status === "completed" && (!run.event || run.event === "push") && typeof run.conclusion === "string" && run.conclusion !== "skipped"
-      );
-      const latest = completedPushRuns.find(
-        (run) => run.path === ".github/workflows/ci.yml"
-      ) ?? completedPushRuns[0];
-      if (!latest) return "green";
-      if (latest.conclusion === "success") return "green";
-      if (latest.conclusion === "failure" || latest.conclusion === "timed_out") {
-        return "broken";
+      for (let page = 1; page <= MAX_CI_RUN_PAGES; page++) {
+        const { data: runs, headers } = await this.getJsonWithMeta(
+          `/repos/${repository}/actions/workflows/${CANONICAL_CI_WORKFLOW_FILE}/runs?branch=${CANONICAL_MAIN_BRANCH}&event=push&status=completed&per_page=${CI_RUNS_PER_PAGE}&page=${page}`,
+          `canonical main push ${CANONICAL_CI_WORKFLOW_FILE} runs for ${repository} (page ${page})`
+        );
+        const pageRuns = Array.isArray(runs.workflow_runs) ? runs.workflow_runs : [];
+        const latest = pageRuns.find(isCanonicalMainPushCiRun);
+        if (latest) {
+          if (latest.conclusion === "success") {
+            const { data: tip } = await this.getJsonWithMeta(
+              `/repos/${repository}/commits/main`,
+              `current main commit for ${repository}`
+            );
+            if (!latest.head_sha || !/^[a-f0-9]{40}$/i.test(latest.head_sha) || tip.sha !== latest.head_sha) {
+              return {
+                trunkHealth: "unknown",
+                runsTruncated: false,
+                healthVerifiedByCiYml: false,
+                warnings: ["The successful CI run does not verify the current main commit."]
+              };
+            }
+            return {
+              trunkHealth: "green",
+              runsTruncated: false,
+              healthVerifiedByCiYml: true,
+              warnings: []
+            };
+          }
+          if (latest.conclusion === "failure" || latest.conclusion === "timed_out" || latest.conclusion === "startup_failure") {
+            return {
+              trunkHealth: "broken",
+              runsTruncated: false,
+              healthVerifiedByCiYml: true,
+              warnings: [
+                `Latest canonical main push ${CANONICAL_CI_WORKFLOW_PATH} run for ${repository} concluded "${latest.conclusion}".`
+              ]
+            };
+          }
+          return {
+            trunkHealth: "degraded",
+            runsTruncated: false,
+            healthVerifiedByCiYml: true,
+            warnings: [
+              `Latest canonical main push ${CANONICAL_CI_WORKFLOW_PATH} run for ${repository} concluded "${latest.conclusion}".`
+            ]
+          };
+        }
+        if (pageRuns.length === 0) break;
+        const hasNext = parseHasNextPage(
+          headers,
+          pageRuns.length,
+          CI_RUNS_PER_PAGE
+        );
+        if (!hasNext) break;
+        if (page === MAX_CI_RUN_PAGES) {
+          runsTruncated = true;
+        }
       }
-      return "degraded";
-    } catch {
-      return "green";
+      return {
+        trunkHealth: "unknown",
+        runsTruncated,
+        healthVerifiedByCiYml: false,
+        warnings: [
+          runsTruncated ? `Scanned ${MAX_CI_RUN_PAGES * CI_RUNS_PER_PAGE} completed ${CANONICAL_CI_WORKFLOW_PATH} push runs on main for ${repository} without finding a non-skipped canonical run (pagination cap reached); trunk health is unknown.` : `No completed non-skipped canonical main push ${CANONICAL_CI_WORKFLOW_PATH} run found for ${repository}; trunk health is unknown.`
+        ]
+      };
+    } catch (error3) {
+      if (error3 instanceof GitHubApiError && error3.status === 404) {
+        return {
+          trunkHealth: "unknown",
+          runsTruncated: false,
+          healthVerifiedByCiYml: false,
+          warnings: [
+            `Canonical ${CANONICAL_CI_WORKFLOW_PATH} workflow was not found for ${repository}; trunk health is unknown.`
+          ]
+        };
+      }
+      return {
+        trunkHealth: "unavailable",
+        runsTruncated: false,
+        healthVerifiedByCiYml: false,
+        warnings: [
+          `GitHub Actions API unavailable for ${repository} (${error3 instanceof Error ? error3.message : String(error3)}); trunk health could not be verified.`
+        ]
+      };
     }
+  }
+  async listPrCommits(repository, prNumber) {
+    const allCommits = [];
+    const seenShas = /* @__PURE__ */ new Set();
+    let truncated = false;
+    for (let page = 1; page <= MAX_PR_COMMIT_PAGES; page++) {
+      const { data: pageRows, headers } = await this.getJsonWithMeta(
+        `/repos/${repository}/pulls/${prNumber}/commits?per_page=${PR_COMMITS_PER_PAGE}&page=${page}`,
+        `commits for ${repository}#${prNumber} (page ${page})`
+      );
+      if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+      for (const row of pageRows) {
+        if (!row || typeof row.sha !== "string" || seenShas.has(row.sha)) {
+          continue;
+        }
+        seenShas.add(row.sha);
+        allCommits.push(row);
+      }
+      const hasNext = parseHasNextPage(
+        headers,
+        pageRows.length,
+        PR_COMMITS_PER_PAGE
+      );
+      if (!hasNext) break;
+      if (page === MAX_PR_COMMIT_PAGES) {
+        truncated = true;
+      }
+    }
+    if (allCommits.length >= GITHUB_PR_COMMIT_CAP) {
+      truncated = true;
+    }
+    return { commits: allCommits, truncated };
   }
   async listPullRequestsWithCommits(options) {
     const repository = validateRepository(options.repository);
     const selected = [];
     const seenNumbers = /* @__PURE__ */ new Set();
+    let pullsScanTruncated = false;
     if (options.state === "closed") {
       const perPage = Math.min(100, Math.max(options.limit * 4, 40));
-      const maxPages = 3;
-      for (let page = 1; page <= maxPages && selected.length < options.limit; page++) {
-        const pageRows = await this.getJson(
+      for (let page = 1; page <= MAX_CLOSED_PR_PAGES && selected.length < options.limit; page++) {
+        const { data: pageRows, headers } = await this.getJsonWithMeta(
           `/repos/${repository}/pulls?state=closed&sort=updated&direction=desc&per_page=${perPage}&page=${page}`,
           `pull requests for ${repository} (page ${page})`
         );
@@ -29758,26 +29919,39 @@ var GuardianGitHubClient = class {
           selected.push(pr);
           if (selected.length >= options.limit) break;
         }
-        if (pageRows.length < perPage) break;
+        const hasNext = parseHasNextPage(headers, pageRows.length, perPage);
+        if (!hasNext) break;
+        if (page === MAX_CLOSED_PR_PAGES && selected.length < options.limit) {
+          pullsScanTruncated = true;
+        }
       }
     } else {
-      const pulls = await this.getJson(
-        `/repos/${repository}/pulls?state=${options.state}&sort=updated&direction=desc&per_page=${options.limit}`,
-        `pull requests for ${repository}`
-      );
-      for (const pr of Array.isArray(pulls) ? pulls : []) {
-        if (!pr || typeof pr.number !== "number") continue;
-        if (seenNumbers.has(pr.number)) continue;
-        seenNumbers.add(pr.number);
-        selected.push(pr);
-        if (selected.length >= options.limit) break;
+      const perPage = Math.min(100, Math.max(options.limit, 1));
+      for (let page = 1; page <= MAX_OPEN_PR_PAGES && selected.length < options.limit; page++) {
+        const { data: pageRows, headers } = await this.getJsonWithMeta(
+          `/repos/${repository}/pulls?state=${options.state}&sort=updated&direction=desc&per_page=${perPage}&page=${page}`,
+          `pull requests for ${repository} (page ${page})`
+        );
+        if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+        for (const pr of pageRows) {
+          if (!pr || typeof pr.number !== "number") continue;
+          if (seenNumbers.has(pr.number)) continue;
+          seenNumbers.add(pr.number);
+          selected.push(pr);
+          if (selected.length >= options.limit) break;
+        }
+        const hasNext = parseHasNextPage(headers, pageRows.length, perPage);
+        if (!hasNext) break;
+        if (page === MAX_OPEN_PR_PAGES && selected.length < options.limit) {
+          pullsScanTruncated = true;
+        }
       }
     }
     const samples = [];
     for (const pr of selected.slice(0, options.limit)) {
-      const commits = await this.getJson(
-        `/repos/${repository}/pulls/${pr.number}/commits?per_page=100`,
-        `commits for ${repository}#${pr.number}`
+      const { commits, truncated } = await this.listPrCommits(
+        repository,
+        pr.number
       );
       samples.push({
         number: pr.number,
@@ -29788,15 +29962,16 @@ var GuardianGitHubClient = class {
         branch: pr.head?.ref ?? "",
         createdAt: pr.created_at,
         mergedAt: pr.merged_at ?? null,
-        commits: (Array.isArray(commits) ? commits : []).map((row) => ({
+        commitsTruncated: truncated,
+        commits: commits.map((row) => ({
           sha: row.sha,
           message: row.commit?.message ?? "",
-          committedAt: row.commit?.committer?.date ?? row.commit?.author?.date ?? pr.created_at,
+          committedAt: row.commit?.committer?.date ?? row.commit?.author?.date ?? null,
           parentCount: Array.isArray(row.parents) ? row.parents.length : 1
         }))
       });
     }
-    return samples;
+    return { pullRequests: samples, pullsScanTruncated };
   }
 };
 
@@ -29810,7 +29985,7 @@ function isMergeMainCommit(message, parentCount) {
   return parentCount > 1 || MERGE_MAIN_PATTERN.test(firstLine);
 }
 function median(values) {
-  if (values.length === 0) return 0;
+  if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   if (sorted.length % 2 === 1) return round1(sorted[mid] ?? 0);
@@ -29820,18 +29995,21 @@ function findReceipt(pr, receipts) {
   return receipts.find((r) => r.prNumber === pr.number) ?? receipts.find((r) => r.branch && r.branch === pr.branch);
 }
 function computeBeforeAfter(entries) {
-  if (entries.length < 2) return null;
-  const chronological = [...entries].sort(
+  const measured = entries.filter(
+    (entry) => entry.commitChurnPct !== null
+  );
+  if (measured.length < 2) return null;
+  const chronological = [...measured].sort(
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)
   );
   const split = Math.floor(chronological.length / 2);
   const earlier = chronological.slice(0, split);
   const recent = chronological.slice(split);
   const earlierAvgPct = round1(
-    earlier.reduce((sum, item) => sum + item.landingTaxPct, 0) / earlier.length
+    earlier.reduce((sum, item) => sum + item.commitChurnPct, 0) / earlier.length
   );
   const recentAvgPct = round1(
-    recent.reduce((sum, item) => sum + item.landingTaxPct, 0) / recent.length
+    recent.reduce((sum, item) => sum + item.commitChurnPct, 0) / recent.length
   );
   return {
     earlierAvgPct,
@@ -29848,22 +30026,38 @@ function computeLandingTaxReport(options) {
   let totalPostOpenCommits = 0;
   let totalMergeMainCommits = 0;
   let usageReceiptsJoined = 0;
+  let prsWithTruncatedCommits = 0;
+  let prsWithMissingCommits = 0;
+  let commitsWithMissingTimestamps = 0;
   const turnTaxValues = [];
   for (const pr of options.pullRequests) {
     const createdAtMs = Date.parse(pr.createdAt);
+    let buildCommits = 0;
     let postOpenCommits = 0;
+    let unclassifiedCommits = 0;
     let mergeMainCommits = 0;
     for (const commit of pr.commits) {
-      const committedMs = Date.parse(commit.committedAt);
       const mergeMain = isMergeMainCommit(commit.message, commit.parentCount);
       if (mergeMain) mergeMainCommits += 1;
-      if (Number.isFinite(createdAtMs) && Number.isFinite(committedMs) && committedMs > createdAtMs) {
-        postOpenCommits += 1;
+      const committedMs = typeof commit.committedAt === "string" ? Date.parse(commit.committedAt) : Number.NaN;
+      if (Number.isFinite(createdAtMs) && Number.isFinite(committedMs)) {
+        if (committedMs > createdAtMs) {
+          postOpenCommits += 1;
+        } else {
+          buildCommits += 1;
+        }
+      } else {
+        unclassifiedCommits += 1;
+        commitsWithMissingTimestamps += 1;
       }
     }
     const commitCount = pr.commits.length;
-    const buildCommits = Math.max(0, commitCount - postOpenCommits);
-    const landingTaxPct = commitCount > 0 ? round1(postOpenCommits / commitCount * 100) : 0;
+    const commitsMissing = commitCount === 0;
+    const commitsTruncated = Boolean(pr.commitsTruncated);
+    if (commitsMissing) prsWithMissingCommits += 1;
+    if (commitsTruncated) prsWithTruncatedCommits += 1;
+    const classifiedCommits = buildCommits + postOpenCommits;
+    const commitChurnPct = classifiedCommits > 0 ? round1(postOpenCommits / classifiedCommits * 100) : null;
     const receipt = findReceipt(pr, options.usageReceipts);
     let turnFields;
     if (receipt) {
@@ -29893,32 +30087,83 @@ function computeLandingTaxReport(options) {
       totalCommits: commitCount,
       buildCommits,
       postOpenCommits,
+      unclassifiedCommits,
       mergeMainCommits,
-      landingTaxPct,
+      commitChurnPct,
+      landingTaxPct: commitChurnPct,
+      commitsTruncated,
+      commitsMissing,
       ...turnFields ?? {}
     });
   }
-  const prTaxes = entries.map((entry) => entry.landingTaxPct);
-  const averageLandingTaxPct = entries.length > 0 ? round1(prTaxes.reduce((sum, pct) => sum + pct, 0) / entries.length) : 0;
+  const measuredChurns = entries.map((entry) => entry.commitChurnPct).filter((pct) => pct !== null);
+  const measuredPrCount = measuredChurns.length;
+  const averageCommitChurnPct = measuredPrCount > 0 ? round1(
+    measuredChurns.reduce((sum, pct) => sum + pct, 0) / measuredPrCount
+  ) : null;
+  const medianCommitChurnPct = median(measuredChurns);
   const averageTurnLandingTaxPct = turnTaxValues.length > 0 ? round1(
     turnTaxValues.reduce((sum, pct) => sum + pct, 0) / turnTaxValues.length
   ) : null;
+  const requestedPrLimit = options.requestedPrLimit ?? entries.length;
+  const pullsScanTruncated = Boolean(options.pullsScanTruncated);
+  const usageReceiptsStatus = entries.length === 0 || usageReceiptsJoined === 0 ? "none" : usageReceiptsJoined < entries.length ? "partial" : "complete";
+  const warnings = [];
+  if (pullsScanTruncated) {
+    warnings.push(
+      `PR scan reached the pagination cap after finding ${entries.length} of ${requestedPrLimit} requested PRs; older matching PRs were not scanned.`
+    );
+  }
+  if (prsWithTruncatedCommits > 0) {
+    warnings.push(
+      `${prsWithTruncatedCommits} PR(s) hit the GitHub commit pagination cap (up to 250 commits); commit churn for those PRs is partial.`
+    );
+  }
+  if (prsWithMissingCommits > 0) {
+    warnings.push(
+      `${prsWithMissingCommits} PR(s) returned no commit history and were excluded from commit churn averages.`
+    );
+  }
+  if (commitsWithMissingTimestamps > 0) {
+    warnings.push(
+      `${commitsWithMissingTimestamps} commit(s) lacked valid timestamps and were left unclassified.`
+    );
+  }
+  const dataQuality = {
+    requestedPrLimit,
+    pullsScanTruncated,
+    prsWithTruncatedCommits,
+    prsWithMissingCommits,
+    commitsWithMissingTimestamps,
+    usageReceiptsStatus,
+    warnings
+  };
+  const noticeParts = [
+    ...options.notice ? [options.notice] : [],
+    ...warnings
+  ];
+  const combinedNotice = noticeParts.length > 0 ? noticeParts.join(" ") : void 0;
   return {
+    metric: "commit-churn",
     source: options.source,
     repository: options.repository,
     checkedAt: options.checkedAt,
     prCount: entries.length,
+    measuredPrCount,
     totalCommits,
     buildCommits: totalBuildCommits,
     postOpenCommits: totalPostOpenCommits,
     mergeMainCommits: totalMergeMainCommits,
-    averageLandingTaxPct,
-    medianLandingTaxPct: median(prTaxes),
+    averageCommitChurnPct,
+    medianCommitChurnPct,
+    averageLandingTaxPct: averageCommitChurnPct,
+    medianLandingTaxPct: medianCommitChurnPct,
     usageReceiptsJoined,
     averageTurnLandingTaxPct,
     beforeAfter: computeBeforeAfter(entries),
     pullRequests: entries,
-    ...options.notice ? { notice: options.notice } : {}
+    dataQuality,
+    ...combinedNotice ? { notice: combinedNotice } : {}
   };
 }
 
@@ -29969,10 +30214,12 @@ function mapGuardianOutcome(outcome, summaryInput) {
   };
 }
 function combineTrunkHealth(levels) {
+  if (levels.length === 0) return "unknown";
   if (levels.includes("broken")) return "broken";
   if (levels.includes("degraded")) return "degraded";
-  if (levels.includes("green")) return "green";
-  return "unknown";
+  if (levels.includes("unavailable")) return "unavailable";
+  if (levels.includes("unknown")) return "unknown";
+  return "green";
 }
 var outcomeEnum = _enum2(["fixed", "reverted", "flake", "verified-green"]);
 function createGuardianServer(deps) {
@@ -30002,12 +30249,12 @@ function createGuardianServer(deps) {
   server.registerTool(
     "ci_guardian_status",
     {
-      description: "List open ci-incident/v1 episodes, active TTL-bounded claim leases, and main-branch trunk health for one or more repositories via GitHubIssueLeaseStore (or local state fallback when offline).",
+      description: 'List open ci-incident/v1 episodes (default Plumb label "plumb:ci-incident"), active TTL-bounded claim leases, and main-branch trunk health verified strictly by canonical main push .github/workflows/ci.yml runs. Returns "unknown" when no canonical ci.yml evidence exists and "unavailable" on GitHub Actions API failure or offline local state.',
       inputSchema: object2({
         repository: string4().optional().describe("Single repository in owner/repo format"),
         repositories: array2(string4()).max(10).optional().describe("Multiple repositories in owner/repo format"),
         label: string4().max(100).optional().describe(
-          `GitHub tracking issue label (default "${DEFAULT_GITHUB_INCIDENT_LABEL}")`
+          `GitHub tracking issue label (default Plumb canonical label "${DEFAULT_GITHUB_INCIDENT_LABEL}")`
         ),
         includeResolved: boolean4().optional().describe("Include resolved episodes in the response")
       }),
@@ -30021,6 +30268,7 @@ function createGuardianServer(deps) {
       const localFile = localState.readLocalState();
       const rawRepos = requested.length > 0 ? requested : deps.defaultRepositories.length > 0 ? [...deps.defaultRepositories] : [...localFile.repositories ?? []];
       if (rawRepos.length === 0) {
+        const notice = 'No repository configured. Pass repository ("owner/repo") or set CI_GUARDIAN_REPOS.';
         const empty = {
           source: deps.githubToken ? "github" : "local",
           repositories: [],
@@ -30028,7 +30276,13 @@ function createGuardianServer(deps) {
           checkedAt: deps.now().toISOString(),
           workerId: deps.defaultWorkerId,
           episodes: [],
-          notice: 'No repository configured. Pass repository ("owner/repo") or set CI_GUARDIAN_REPOS.'
+          dataQuality: {
+            issuesTruncated: false,
+            runsTruncated: false,
+            healthVerifiedByCiYml: false,
+            warnings: [notice]
+          },
+          notice
         };
         return ok(empty);
       }
@@ -30047,6 +30301,10 @@ function createGuardianServer(deps) {
       if (deps.githubToken) {
         const allEpisodes2 = [];
         const healthLevels = [];
+        const warnings = [];
+        let issuesTruncated = false;
+        let runsTruncated = false;
+        let healthVerifiedByCiYml = true;
         try {
           for (const repo of normalizedRepos) {
             const result = await github.listEpisodes({
@@ -30057,6 +30315,10 @@ function createGuardianServer(deps) {
             });
             allEpisodes2.push(...result.episodes);
             healthLevels.push(result.trunkHealth);
+            if (result.issuesTruncated) issuesTruncated = true;
+            if (result.runsTruncated) runsTruncated = true;
+            if (!result.healthVerifiedByCiYml) healthVerifiedByCiYml = false;
+            warnings.push(...result.warnings);
           }
         } catch (error3) {
           return refused({
@@ -30070,7 +30332,14 @@ function createGuardianServer(deps) {
           trunkHealth: combineTrunkHealth(healthLevels),
           checkedAt: deps.now().toISOString(),
           workerId: deps.defaultWorkerId,
-          episodes: allEpisodes2
+          episodes: allEpisodes2,
+          dataQuality: {
+            issuesTruncated,
+            runsTruncated,
+            healthVerifiedByCiYml,
+            warnings
+          },
+          ...warnings.length > 0 ? { notice: warnings.join(" ") } : {}
         };
         return ok(report2);
       }
@@ -30095,7 +30364,10 @@ function createGuardianServer(deps) {
         }
       }
       const unresolved = allEpisodes.filter((ep) => ep.state !== "resolved");
-      const trunkHealth = unresolved.length > 0 ? "broken" : "green";
+      const trunkHealth = unresolved.length > 0 ? unresolved.every(
+        (ep) => ep.outcome?.kind === "fix-proposed" || ep.outcome?.kind === "not-reproduced"
+      ) ? "degraded" : "broken" : "unavailable";
+      const offlineNotice = "Running in offline local state mode (GITHUB_TOKEN unset). Live canonical main push .github/workflows/ci.yml health is unavailable; set GITHUB_TOKEN to read live GitHub issues and CI.";
       const report = {
         source: "local",
         repositories: normalizedRepos,
@@ -30103,7 +30375,13 @@ function createGuardianServer(deps) {
         checkedAt: deps.now().toISOString(),
         workerId: deps.defaultWorkerId,
         episodes: allEpisodes,
-        notice: "Running in local state mode (GITHUB_TOKEN unset). Set GITHUB_TOKEN to read live GitHub issues."
+        dataQuality: {
+          issuesTruncated: false,
+          runsTruncated: false,
+          healthVerifiedByCiYml: false,
+          warnings: [offlineNotice]
+        },
+        notice: offlineNotice
       };
       return ok(report);
     }
@@ -30318,7 +30596,7 @@ function createGuardianServer(deps) {
   server.registerTool(
     "ci_guardian_landing_tax",
     {
-      description: "Compute Landing Tax % across recent PRs: post-PR-open commits, merge-main churn, before/after trend delta, and optional Station usage receipt join for build vs post-open turns.",
+      description: "Measure PR commit churn (post-PR-open commits as a percentage of PR commits, plus merge-main churn and before/after trend delta) across recent PRs, with optional Station usage receipt join for build vs post-open agent turns. Reports commit churn (and optional agent turn counts), not token usage. Paginates PRs and PR commits and exposes missing or truncated data in dataQuality.",
       inputSchema: object2({
         repository: string4().describe("Repository in owner/repo format"),
         limit: number4().int().min(1).max(30).optional(),
@@ -30344,7 +30622,7 @@ function createGuardianServer(deps) {
       const usageReceipts = localState.readUsageReceipts(usageReceiptsPath);
       if (deps.githubToken) {
         try {
-          const pullRequests = await github.listPullRequestsWithCommits({
+          const { pullRequests, pullsScanTruncated } = await github.listPullRequestsWithCommits({
             repository,
             limit: prLimit,
             state: prState
@@ -30355,7 +30633,9 @@ function createGuardianServer(deps) {
               repository,
               pullRequests,
               usageReceipts,
-              checkedAt: deps.now().toISOString()
+              checkedAt: deps.now().toISOString(),
+              requestedPrLimit: prLimit,
+              pullsScanTruncated
             })
           );
         } catch (error3) {
@@ -30377,7 +30657,9 @@ function createGuardianServer(deps) {
           pullRequests: localPrs,
           usageReceipts,
           checkedAt: deps.now().toISOString(),
-          notice: "Computed from local state fixtures (GITHUB_TOKEN unset). Set GITHUB_TOKEN for live GitHub PR metrics."
+          requestedPrLimit: prLimit,
+          pullsScanTruncated: false,
+          notice: "Computed from local state fixtures (GITHUB_TOKEN unset). Set GITHUB_TOKEN for live GitHub PR commit churn metrics."
         })
       );
     }

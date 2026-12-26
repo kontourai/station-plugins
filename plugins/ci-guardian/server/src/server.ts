@@ -100,10 +100,12 @@ function mapGuardianOutcome(
 }
 
 function combineTrunkHealth(levels: readonly TrunkHealth[]): TrunkHealth {
+  if (levels.length === 0) return 'unknown';
   if (levels.includes('broken')) return 'broken';
   if (levels.includes('degraded')) return 'degraded';
-  if (levels.includes('green')) return 'green';
-  return 'unknown';
+  if (levels.includes('unavailable')) return 'unavailable';
+  if (levels.includes('unknown')) return 'unknown';
+  return 'green';
 }
 
 const outcomeEnum = z.enum(['fixed', 'reverted', 'flake', 'verified-green']);
@@ -144,7 +146,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
     'ci_guardian_status',
     {
       description:
-        'List open ci-incident/v1 episodes, active TTL-bounded claim leases, and main-branch trunk health for one or more repositories via GitHubIssueLeaseStore (or local state fallback when offline).',
+        'List open ci-incident/v1 episodes (default Plumb label "plumb:ci-incident"), active TTL-bounded claim leases, and main-branch trunk health verified strictly by canonical main push .github/workflows/ci.yml runs. Returns "unknown" when no canonical ci.yml evidence exists and "unavailable" on GitHub Actions API failure or offline local state.',
       inputSchema: z.object({
         repository: z
           .string()
@@ -160,7 +162,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
           .max(100)
           .optional()
           .describe(
-            `GitHub tracking issue label (default "${DEFAULT_GITHUB_INCIDENT_LABEL}")`,
+            `GitHub tracking issue label (default Plumb canonical label "${DEFAULT_GITHUB_INCIDENT_LABEL}")`,
           ),
         includeResolved: z
           .boolean()
@@ -183,6 +185,8 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
             : [...(localFile.repositories ?? [])];
 
       if (rawRepos.length === 0) {
+        const notice =
+          'No repository configured. Pass repository ("owner/repo") or set CI_GUARDIAN_REPOS.';
         const empty: GuardianStatusReport = {
           source: deps.githubToken ? 'github' : 'local',
           repositories: [],
@@ -190,8 +194,13 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
           checkedAt: deps.now().toISOString(),
           workerId: deps.defaultWorkerId,
           episodes: [],
-          notice:
-            'No repository configured. Pass repository ("owner/repo") or set CI_GUARDIAN_REPOS.',
+          dataQuality: {
+            issuesTruncated: false,
+            runsTruncated: false,
+            healthVerifiedByCiYml: false,
+            warnings: [notice],
+          },
+          notice,
         };
         return ok(empty);
       }
@@ -212,6 +221,10 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
       if (deps.githubToken) {
         const allEpisodes: EpisodeStatusView[] = [];
         const healthLevels: TrunkHealth[] = [];
+        const warnings: string[] = [];
+        let issuesTruncated = false;
+        let runsTruncated = false;
+        let healthVerifiedByCiYml = true;
         try {
           for (const repo of normalizedRepos) {
             const result = await github.listEpisodes({
@@ -222,6 +235,10 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
             });
             allEpisodes.push(...result.episodes);
             healthLevels.push(result.trunkHealth);
+            if (result.issuesTruncated) issuesTruncated = true;
+            if (result.runsTruncated) runsTruncated = true;
+            if (!result.healthVerifiedByCiYml) healthVerifiedByCiYml = false;
+            warnings.push(...result.warnings);
           }
         } catch (error) {
           return refused({
@@ -237,6 +254,13 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
           checkedAt: deps.now().toISOString(),
           workerId: deps.defaultWorkerId,
           episodes: allEpisodes,
+          dataQuality: {
+            issuesTruncated,
+            runsTruncated,
+            healthVerifiedByCiYml,
+            warnings,
+          },
+          ...(warnings.length > 0 ? { notice: warnings.join(' ') } : {}),
         };
         return ok(report);
       }
@@ -267,7 +291,17 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
 
       const unresolved = allEpisodes.filter((ep) => ep.state !== 'resolved');
       const trunkHealth: TrunkHealth =
-        unresolved.length > 0 ? 'broken' : 'green';
+        unresolved.length > 0
+          ? unresolved.every(
+              (ep) =>
+                ep.outcome?.kind === 'fix-proposed' ||
+                ep.outcome?.kind === 'not-reproduced',
+            )
+            ? 'degraded'
+            : 'broken'
+          : 'unavailable';
+      const offlineNotice =
+        'Running in offline local state mode (GITHUB_TOKEN unset). Live canonical main push .github/workflows/ci.yml health is unavailable; set GITHUB_TOKEN to read live GitHub issues and CI.';
       const report: GuardianStatusReport = {
         source: 'local',
         repositories: normalizedRepos,
@@ -275,8 +309,13 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
         checkedAt: deps.now().toISOString(),
         workerId: deps.defaultWorkerId,
         episodes: allEpisodes,
-        notice:
-          'Running in local state mode (GITHUB_TOKEN unset). Set GITHUB_TOKEN to read live GitHub issues.',
+        dataQuality: {
+          issuesTruncated: false,
+          runsTruncated: false,
+          healthVerifiedByCiYml: false,
+          warnings: [offlineNotice],
+        },
+        notice: offlineNotice,
       };
       return ok(report);
     },
@@ -525,7 +564,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
     'ci_guardian_landing_tax',
     {
       description:
-        'Compute Landing Tax % across recent PRs: post-PR-open commits, merge-main churn, before/after trend delta, and optional Station usage receipt join for build vs post-open turns.',
+        'Measure PR commit churn (post-PR-open commits as a percentage of PR commits, plus merge-main churn and before/after trend delta) across recent PRs, with optional Station usage receipt join for build vs post-open agent turns. Reports commit churn (and optional agent turn counts), not token usage. Paginates PRs and PR commits and exposes missing or truncated data in dataQuality.',
       inputSchema: z.object({
         repository: z.string().describe('Repository in owner/repo format'),
         limit: z.number().int().min(1).max(30).optional(),
@@ -557,11 +596,12 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
 
       if (deps.githubToken) {
         try {
-          const pullRequests = await github.listPullRequestsWithCommits({
-            repository,
-            limit: prLimit,
-            state: prState,
-          });
+          const { pullRequests, pullsScanTruncated } =
+            await github.listPullRequestsWithCommits({
+              repository,
+              limit: prLimit,
+              state: prState,
+            });
           return ok(
             computeLandingTaxReport({
               source: 'github',
@@ -569,6 +609,8 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
               pullRequests,
               usageReceipts,
               checkedAt: deps.now().toISOString(),
+              requestedPrLimit: prLimit,
+              pullsScanTruncated,
             }),
           );
         } catch (error) {
@@ -591,8 +633,10 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
           pullRequests: localPrs,
           usageReceipts,
           checkedAt: deps.now().toISOString(),
+          requestedPrLimit: prLimit,
+          pullsScanTruncated: false,
           notice:
-            'Computed from local state fixtures (GITHUB_TOKEN unset). Set GITHUB_TOKEN for live GitHub PR metrics.',
+            'Computed from local state fixtures (GITHUB_TOKEN unset). Set GITHUB_TOKEN for live GitHub PR commit churn metrics.',
         }),
       );
     },

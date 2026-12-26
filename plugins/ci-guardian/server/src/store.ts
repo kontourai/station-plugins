@@ -33,10 +33,11 @@ export interface LocalPullRequestFixture {
   readonly branch: string;
   readonly createdAt: string;
   readonly mergedAt: string | null;
+  readonly commitsTruncated?: boolean;
   readonly commits: readonly {
     readonly sha: string;
     readonly message: string;
-    readonly committedAt: string;
+    readonly committedAt: string | null;
     readonly parentCount: number;
   }[];
 }

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Monitor main-branch CI health, claim ci-incident/v1 worker leases and measure Landing Tax in Station.",
+  "description": "Monitor main-branch CI health, claim ci-incident/v1 worker leases and measure PR commit churn in Station.",
   "main": "./src/index.tsx",
   "files": [
     "README.md",
