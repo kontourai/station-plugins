@@ -73,7 +73,23 @@ export interface EpisodeStatusView {
   readonly isMine: boolean;
 }
 
+export interface MainRun {
+  readonly repository: string;
+  readonly sha: string;
+  readonly id: number;
+  readonly attempt: number;
+  readonly state: string;
+  readonly jobs: readonly {
+    readonly id: number;
+    readonly name: string;
+    readonly state: string;
+    readonly steps: readonly string[];
+  }[];
+  readonly incomplete: boolean;
+}
+
 export interface GuardianStatusReport {
+  readonly mainRun?: MainRun;
   readonly source: GuardianDataSource;
   readonly repositories: readonly string[];
   readonly trunkHealth: TrunkHealth;

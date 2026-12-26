@@ -1,4 +1,4 @@
-import { useSendToChat, useToast } from '@kontourai/station-sdk';
+import { useToast } from '@kontourai/station-sdk';
 import {
   type FormEvent,
   useCallback,
@@ -14,7 +14,9 @@ import type {
   LandingTaxReport,
   TrunkHealth,
 } from './types.js';
-import { AGENT, type CiGuardianApi, stationApi } from './api.js';
+import { IncidentGraph, MainGraph } from './GateGraph.js';
+import { useGuardianSession } from './useGuardianSession.js';
+import { type CiGuardianApi, stationApi } from './api.js';
 
 const HEALTH_LABEL: Record<TrunkHealth, string> = {
   green: 'Green',
@@ -31,6 +33,10 @@ const HEALTH_TONE: Record<TrunkHealth, string> = {
   unknown: 'neutral',
   unavailable: 'caution',
 };
+
+function episodeId(episode: EpisodeStatusView) {
+  return JSON.stringify([episode.repository, episode.episodeKey]);
+}
 
 function leaseBadge(episode: EpisodeStatusView): {
   readonly label: string;
@@ -107,7 +113,6 @@ export function CiGuardianWorkspace({
   readonly initialRepository?: string;
 }) {
   const api = useMemo(() => injected ?? stationApi(), [injected]);
-  const sendToChat = useSendToChat(AGENT);
   const { showToast } = useToast();
 
   const [repoInput, setRepoInput] = useState(initialRepository);
@@ -133,7 +138,7 @@ export function CiGuardianWorkspace({
       setLandingTaxError(null);
       try {
         const nextStatus = await api.status(
-          targetRepo ? { repository: targetRepo } : {},
+          { ...(targetRepo ? { repository: targetRepo } : {}), includeResolved: true, includeMainRun: true },
         );
         if (latestLoad.current !== id) return;
         setStatus(nextStatus);
@@ -145,11 +150,12 @@ export function CiGuardianWorkspace({
         setSelectedKey((prev) => {
           if (
             prev &&
-            nextStatus.episodes.some((ep) => ep.episodeKey === prev)
+            nextStatus.episodes.some((ep) => episodeId(ep) === prev)
           ) {
             return prev;
           }
-          return nextStatus.episodes[0]?.episodeKey ?? null;
+          const first = nextStatus.episodes.find(ep => ep.state !== 'resolved') ?? nextStatus.episodes[0];
+          return first ? episodeId(first) : null;
         });
 
         if (resolvedRepo) {
@@ -186,15 +192,21 @@ export function CiGuardianWorkspace({
 
   const selected = useMemo(
     () =>
-      status?.episodes.find((ep) => ep.episodeKey === selectedKey) ??
+      status?.episodes.find((ep) => episodeId(ep) === selectedKey) ??
       status?.episodes[0] ??
       null,
     [selectedKey, status],
   );
 
+  const session = useGuardianSession(selected);
+
   function onSubmitRepo(event: FormEvent) {
     event.preventDefault();
     const trimmed = repoInput.trim();
+    if (trimmed !== activeRepo) {
+      setStatus(null);
+      setLandingTax(null);
+    }
     setActiveRepo(trimmed);
     void loadAll(trimmed);
   }
@@ -245,11 +257,13 @@ export function CiGuardianWorkspace({
     }
   }
 
+  useEffect(() => { setReleaseOutcome(''); }, [selectedKey]);
+
   const health: TrunkHealth = error
     ? 'unavailable'
     : (status?.trunkHealth ?? 'unknown');
-  const openCount = status?.episodes.length ?? 0;
-  const myLeaseCount = status?.episodes.filter((ep) => ep.isMine).length ?? 0;
+  const openCount = status?.episodes.filter(ep => ep.state !== 'resolved').length ?? 0;
+  const myLeaseCount = status?.episodes.filter((ep) => ep.state === 'claimed' && ep.isMine).length ?? 0;
   const avgCommitChurnPct =
     landingTax?.averageCommitChurnPct ?? landingTax?.averageLandingTaxPct ?? null;
   const medianCommitChurnPct =
@@ -266,8 +280,7 @@ export function CiGuardianWorkspace({
             </span>
           </div>
           <p className="cig__subtitle">
-            Portable ci-incident/v1 tracking, @kontourai/plumb worker leases,
-            and PR commit churn.
+            Trace main checks, investigate failures and verify recovery.
           </p>
         </div>
         <form className="cig__toolbar" onSubmit={onSubmitRepo}>
@@ -348,6 +361,12 @@ export function CiGuardianWorkspace({
         </div>
       </section>
 
+      {status?.mainRun && (
+        <section className="cig__panel">
+          <MainGraph key={status.mainRun.id + '-' + status.mainRun.attempt} run={status.mainRun} />
+          <p className="cig__muted">Job results at {new Date(status.checkedAt).toLocaleString()} · Select a gate for steps. Arrows show evidence flow, not execution order.</p>
+        </section>
+      )}
       {loading && !status ? (
         <section className="cig__empty" aria-busy="true">
           <strong>Loading main-branch incidents…</strong>
@@ -356,7 +375,7 @@ export function CiGuardianWorkspace({
             push ci.yml runs.
           </span>
         </section>
-      ) : openCount === 0 ? (
+      ) : openCount === 0 && !status?.mainRun ? (
         <section className="cig__empty">
           {health === 'green' ? (
             <>
@@ -410,26 +429,27 @@ export function CiGuardianWorkspace({
             </>
           )}
         </section>
-      ) : (
+      ) : null}
+      {!!status?.episodes.length && (
         <div className="cig__layout">
           <section
             className="cig__panel"
             aria-labelledby="cig-episodes-heading"
           >
             <div className="cig__panel-head">
-              <h2 id="cig-episodes-heading">Active episodes</h2>
-              <span className="cig__muted cig__mono">{openCount}</span>
+              <h2 id="cig-episodes-heading">Incidents</h2>
+              <span className="cig__muted cig__mono">{status.episodes.length}</span>
             </div>
             <ul className="cig__list">
               {status?.episodes.map((episode) => {
                 const badge = leaseBadge(episode);
                 return (
-                  <li key={episode.episodeKey}>
+                  <li key={episodeId(episode)}>
                     <button
                       type="button"
                       className="cig__episode-btn"
-                      aria-pressed={selected?.episodeKey === episode.episodeKey}
-                      onClick={() => setSelectedKey(episode.episodeKey)}
+                      aria-pressed={selected === episode}
+                      onClick={() => setSelectedKey(episodeId(episode))}
                     >
                       <div className="cig__row">
                         <strong>
@@ -445,7 +465,7 @@ export function CiGuardianWorkspace({
                       </div>
                       <span className="cig__mono cig__muted">
                         {episode.repository} ·{' '}
-                        {shortSha(episode.incident?.headSha)}
+                        {shortSha(episode.incident?.headSha)} {episode.issueNumber ? '· #' + episode.issueNumber : ''}
                       </span>
                       <span className="cig__muted">
                         {episode.incident
@@ -483,6 +503,15 @@ export function CiGuardianWorkspace({
                   {leaseBadge(selected).label}
                 </span>
               </div>
+
+              <IncidentGraph key={episodeId(selected)} episode={selected} linked={session.linked}>
+                {session.linked && (
+                  <button type="button" className="cig__btn cig__btn--primary"
+                    disabled={!session.canJump} onClick={() => void session.open()}>
+                    Open agent session
+                  </button>
+                )}
+              </IncidentGraph>
 
               {selected.lease && (
                 <p className="cig__muted">
@@ -529,42 +558,6 @@ export function CiGuardianWorkspace({
               {!!selected.incident?.recoveryJobNames?.length && (
                 <p>Recovery requires {selected.incident.recoveryJobNames.join(', ')}.</p>
               )}
-              {selected.incident && selected.incident.failedJobs.length > 0 && (
-                <div>
-                  <h3>Failed jobs</h3>
-                  <ul className="cig__list">
-                    {selected.incident.failedJobs.map((job) => (
-                      <li key={job.id} className="cig__job">
-                        <div className="cig__row">
-                          <strong>{job.name}</strong>
-                          <span className="cig__badge cig__badge--negative">
-                            {job.conclusion}
-                          </span>
-                        </div>
-                        {job.failedSteps.length > 0 && (
-                          <div className="cig__chips">
-                            {job.failedSteps.map((step) => (
-                              <span
-                                key={step}
-                                className="cig__badge cig__badge--neutral"
-                              >
-                                {step}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                        {job.logTail && (
-                          <details>
-                            <summary>Details: failing log tail</summary>
-                            <pre className="cig__log">{job.logTail}</pre>
-                          </details>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
               {selected.incident &&
                 selected.incident.suspectCommits.length > 0 && (
                   <div>
@@ -603,14 +596,16 @@ export function CiGuardianWorkspace({
                 <button
                   type="button"
                   className="cig__btn"
-                  onClick={() => sendToChat(buildTriagePrompt(selected))}
+                  disabled={session.pending}
+                  onClick={() => void session.open(buildTriagePrompt(selected))}
                 >
                   Ask Guardian to triage
                 </button>
                 <button
                   type="button"
                   className="cig__btn cig__btn--danger"
-                  onClick={() => sendToChat(buildRevertPrompt(selected))}
+                  disabled={session.pending || selected.state === 'resolved'}
+                  onClick={() => void session.open(buildRevertPrompt(selected))}
                 >
                   Open revert PR
                 </button>
@@ -636,7 +631,7 @@ export function CiGuardianWorkspace({
                   <button
                     type="button"
                     className="cig__btn"
-                    disabled={busyAction !== null}
+                    disabled={busyAction !== null || !selected.isMine || selected.state !== 'claimed'}
                     onClick={() => void handleRelease(selected)}
                   >
                     {busyAction === 'release' ? 'Releasing…' : 'Release lease'}

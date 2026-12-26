@@ -8,7 +8,6 @@ import {
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  AGENT,
   AGENT_ID,
   type CiGuardianApi,
   stationApi,
@@ -19,16 +18,27 @@ import { CiGuardianWorkspace } from '../src/CiGuardianWorkspace.js';
 import type { GuardianStatusReport, LandingTaxReport } from '../src/types.js';
 
 const sdk = vi.hoisted(() => ({
-  sendToChat: vi.fn(),
+  launch: vi.fn(),
+  send: vi.fn(),
+  active: vi.fn(),
+  reopen: vi.fn(),
+  activate: vi.fn(),
+  dock: vi.fn(),
+  agents: vi.fn(),
   showToast: vi.fn(),
   callTool: vi.fn(),
 }));
 
 vi.mock('@kontourai/station-sdk', () => ({
   usePluginSettingsQuery: () => ({ data: { values: { defaultRepository: 'kontourai/demo-app' } } }),
-  useSendToChat: (agent: string) => {
-    return (prompt: string) => sdk.sendToChat(agent, prompt);
-  },
+  useAgents: sdk.agents,
+  useAuth: () => ({ user: { alias: 'operator' } }),
+  useSDK: () => ({ apiBase: 'isolated' }),
+  useLaunchChat: () => sdk.launch,
+  useSendMessage: () => sdk.send,
+  useOpenConversation: () => sdk.reopen,
+  useActiveChatState: sdk.active,
+  useNavigation: () => ({ setActiveChat: sdk.activate, setDockState: sdk.dock }),
   useToast: () => ({ showToast: sdk.showToast }),
   callTool: sdk.callTool,
 }));
@@ -166,6 +176,10 @@ function createMockApi(overrides: Partial<CiGuardianApi> = {}): CiGuardianApi {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  sessionStorage.clear();
+  sdk.agents.mockReturnValue([{ slug: AGENT_ID, plugin: AGENT_ID, name: 'CI Guardian' }]);
+  sdk.launch.mockResolvedValue('chat-tab');
+  sdk.active.mockImplementation(id => id === 'chat-tab' ? { agentSlug: AGENT_ID, conversationId: 'history' } : null);
 });
 
 afterEach(() => {
@@ -177,7 +191,7 @@ describe('CiGuardianWorkspace pane', () => {
     sdk.callTool.mockResolvedValueOnce(SAMPLE_STATUS).mockResolvedValueOnce(SAMPLE_TAX);
     render(<CiGuardianPane />);
     expect(await screen.findByText('Main: Broken')).toBeTruthy();
-    expect(sdk.callTool).toHaveBeenCalledWith(AGENT_ID, TOOL_PREFIX + 'ci_guardian_status', { repository: 'kontourai/demo-app' });
+    expect(sdk.callTool).toHaveBeenCalledWith(AGENT_ID, TOOL_PREFIX + 'ci_guardian_status', { repository: 'kontourai/demo-app', includeResolved: true, includeMainRun: true });
   });
 
   it('renders broken trunk status, episode details, failed jobs, suspect commits, and PR commit churn table', async () => {
@@ -205,6 +219,9 @@ describe('CiGuardianWorkspace pane', () => {
     const api = createMockApi();
     render(<CiGuardianWorkspace api={api} />);
 
+    vi.mocked(api.status).mockResolvedValue({
+      ...SAMPLE_STATUS, episodes: [{...SAMPLE_STATUS.episodes[0], state: 'claimed', isMine: true }],
+    });
     const claimBtn = await screen.findByRole('button', {
       name: 'Claim locally',
     });
@@ -224,16 +241,14 @@ describe('CiGuardianWorkspace pane', () => {
     fireEvent.click(
       screen.getByRole('button', { name: 'Ask Guardian to triage' }),
     );
-    expect(sdk.sendToChat).toHaveBeenCalledWith(
-      AGENT,
-      expect.stringContaining('triage-main-failure'),
-    );
+    await waitFor(() => expect(sdk.send).toHaveBeenCalledWith(
+      'chat-tab', AGENT_ID, undefined, expect.stringContaining('triage-main-failure'),
+    ));
 
     fireEvent.click(screen.getByRole('button', { name: 'Open revert PR' }));
-    expect(sdk.sendToChat).toHaveBeenCalledWith(
-      AGENT,
-      expect.stringContaining('remediate-trunk'),
-    );
+    await waitFor(() => expect(sdk.send).toHaveBeenCalledWith(
+      'chat-tab', AGENT_ID, undefined, expect.stringContaining('remediate-trunk'),
+    ));
 
     fireEvent.change(screen.getByLabelText('Release outcome'), {
       target: { value: 'reverted' },
@@ -247,6 +262,111 @@ describe('CiGuardianWorkspace pane', () => {
         outcome: 'reverted',
       });
     });
+  });
+
+  it('jumps to the exact Guardian chat, then rehydrates its durable conversation without resending', async () => {
+    const api = createMockApi();
+    const pane = render(<CiGuardianWorkspace api={api} />);
+    expect(await screen.findByText('no session', { exact: false })).toBeTruthy();
+    expect(screen.queryByText('Open agent session')).toBeNull();
+    fireEvent.click(screen.getByText('Ask Guardian to triage'));
+    const jump = await screen.findByText('Open agent session');
+    await waitFor(() => expect(jump.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(jump);
+    expect(sdk.activate).toHaveBeenCalledWith('chat-tab');
+    expect(sdk.dock).toHaveBeenCalledWith(true);
+    expect(sdk.reopen).not.toHaveBeenCalled();
+    pane.unmount();
+    sdk.active.mockReturnValue(null);
+    sdk.reopen.mockResolvedValueOnce(null).mockResolvedValueOnce('resumed');
+    render(<CiGuardianWorkspace api={api} />);
+    fireEvent.click(await screen.findByText('Open agent session'));
+    await waitFor(() => expect(sdk.showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' })));
+    expect(sdk.activate).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText('Open agent session'));
+    await waitFor(() => expect(sdk.activate).toHaveBeenCalledWith('resumed'));
+    expect(sdk.reopen).toHaveBeenCalledWith('history', AGENT_ID, 'CI Guardian');
+    expect(sdk.launch).toHaveBeenCalledTimes(1);
+    expect(sdk.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('can focus a running chat but never offers that session for another repository with the same key', async () => {
+    let complete!: () => void;
+    sdk.send.mockReturnValueOnce(new Promise<void>(resolve => { complete = resolve; }));
+    const api = createMockApi();
+    render(<CiGuardianWorkspace api={api} />);
+    fireEvent.click(await screen.findByText('Ask Guardian to triage'));
+    fireEvent.click(await screen.findByText('Open agent session'));
+    expect(sdk.activate).toHaveBeenCalledWith('chat-tab');
+    expect(sdk.send).toHaveBeenCalledTimes(1);
+    complete();
+    const repository = 'kontourai/another';
+    vi.mocked(api.status).mockResolvedValue({
+      ...SAMPLE_STATUS, repositories: [repository],
+      episodes: [{ ...SAMPLE_STATUS.episodes[0], repository }],
+    });
+    fireEvent.change(screen.getByLabelText('GitHub repository'), {target: {value: repository}});
+    fireEvent.click(screen.getByText('Refresh'));
+    await waitFor(() => expect(screen.queryByText('Open agent session')).toBeNull());
+  });
+
+  it('refuses an agent from another plugin and never opens a chat from a worker id', async () => {
+    sdk.agents.mockReturnValue([{ slug: AGENT_ID, plugin: 'wrong', name: 'CI Guardian' }]);
+    const episode = { ...SAMPLE_STATUS.episodes[0], state: 'claimed', lease: {
+      workerId: 'chat-tab', workerKind: 'local-station', expiresAt: '2026-12-25T20:00:00.000Z',
+    } };
+    render(<CiGuardianWorkspace api={createMockApi({ status: vi.fn().mockResolvedValue({
+      ...SAMPLE_STATUS, episodes: [episode],
+    }) })} />);
+    fireEvent.click(await screen.findByText('Ask Guardian to triage'));
+    expect(screen.queryByText('Open agent session')).toBeNull();
+    expect(sdk.showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
+    expect(sdk.launch).not.toHaveBeenCalled();
+    expect(sdk.activate).not.toHaveBeenCalled();
+  });
+
+  it('displays the current push separately from resolved history and never labels skipped or missing gates successful', async () => {
+    const api = createMockApi({ status: vi.fn().mockResolvedValue({
+      ...SAMPLE_STATUS, trunkHealth: 'green',
+      mainRun: { id: 900, attempt: 2, repository: 'kontourai/demo-app', sha: 'a'.repeat(40),
+        state: 'success', incomplete: true, jobs: [
+          { id: 91, name: 'Lint', state: 'success', steps: ['Lint sources · success'] },
+          { id: 92, name: 'Build', state: 'skipped', steps: [] },
+        ] },
+      episodes: [{ ...SAMPLE_STATUS.episodes[0], state: 'resolved',
+        incident: { ...SAMPLE_STATUS.episodes[0].incident, recoveryEvidenceIncomplete: false } }],
+    }) });
+    render(<CiGuardianWorkspace api={api} />);
+    expect(await screen.findByText('Main: Green')).toBeTruthy();
+    expect(screen.getByText('Open episodes').nextElementSibling?.textContent).toBe('0');
+    expect(screen.getByText('Lint sources · success')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Build.*skipped/ }));
+    expect(screen.getByText('Build · skipped')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Job inventory/ }));
+    expect(screen.getByText(/Some jobs may be missing/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /browser.*required/ }));
+    expect(screen.getByText(/Carried forward/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Recovery.*verified/ }));
+    expect(screen.getByText(/Repository confirmed recovery/)).toBeTruthy();
+    expect(screen.getByText('Open revert PR').hasAttribute('disabled')).toBe(true);
+  });
+
+  it('pages through large job sets, brings failures forward and zooms the gate map', async () => {
+    const jobs = Array.from({length: 7}, (_, i) => ({
+      id: i + 1, name: 'Shard ' + (i + 1), state: i === 6 ? 'failure' : 'skipped', steps: [],
+    }));
+    const api = createMockApi({ status: vi.fn().mockResolvedValue({
+      ...SAMPLE_STATUS, episodes: [], mainRun: { id: 987, attempt: 1,
+        repository: 'kontourai/demo-app', sha: 'f'.repeat(40), state: 'failure', incomplete: false, jobs },
+    }) });
+    render(<CiGuardianWorkspace api={api} />);
+    expect(await screen.findByText('Shard 7 · failure')).toBeTruthy();
+    expect(screen.getByText('7 jobs · 6 skipped')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Next jobs'));
+    fireEvent.click(screen.getByRole('button', { name: /Shard 6/ }));
+    expect(screen.getByText('Shard 6 · skipped')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Zoom out'));
+    expect(screen.getByLabelText('Reset zoom').textContent).toBe('75%');
   });
 
   it('shows a warning toast when a competing worker already holds the lease', async () => {

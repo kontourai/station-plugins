@@ -7,7 +7,7 @@ import type {
   LandingTaxReport,
 } from './types.js';
 
-/** Plugin-qualified agent id accepted by `useSendToChat`. */
+/** Plugin-qualified agent id used to verify the host catalog entry. */
 export const AGENT = 'ci-guardian:ci-guardian';
 /** Clean agent slug accepted by `callTool`. */
 export const AGENT_ID = 'ci-guardian';
@@ -17,6 +17,7 @@ export const TOOL_PREFIX = 'agent-plugin-7b2a5e81b956605494982954_';
 export interface StatusInput {
   readonly repository?: string;
   readonly repositories?: readonly string[];
+  readonly includeMainRun?: boolean;
   readonly includeResolved?: boolean;
 }
 
@@ -83,6 +84,7 @@ export function stationApi(): CiGuardianApi {
         ...(input.repositories
           ? { repositories: [...input.repositories] }
           : {}),
+        ...(input.includeMainRun ? { includeMainRun: true } : {}),
         ...(input.includeResolved !== undefined
           ? { includeResolved: input.includeResolved }
           : {}),

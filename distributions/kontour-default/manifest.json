@@ -161,14 +161,14 @@
       "id": "ci-guardian",
       "displayName": "CI Guardian",
       "description": "Watch main-branch CI, coordinate repair work with a time-limited lease and measure PR commit churn.",
-      "version": "1.0.1",
-      "source": "https://github.com/kontourai/station-plugins.git#ci-guardian-v1.0.1",
+      "version": "1.1.0",
+      "source": "https://github.com/kontourai/station-plugins.git#ci-guardian-v1.1.0",
       "showcase": {
         "alt": "A red failing build card is claimed, repaired and turns into a green check on a trunk health board.",
         "steps": [
           {
             "title": "See what broke",
-            "detail": "Open CI Guardian to see open main-branch failures, the failed jobs and the commits most likely to blame."
+            "detail": "Select a gate in the flow graph to inspect main jobs, failed steps and recovery evidence."
           },
           {
             "title": "Claim the repair",
@@ -176,7 +176,7 @@
           },
           {
             "title": "Hand it to the agent",
-            "detail": "Send the failure to the CI Guardian agent to triage it, then release the lease with the outcome."
+            "detail": "Send a failure to CI Guardian and jump back into the linked session from the incident graph."
           }
         ],
         "setup": "Configure a Station model and select a repository. Follow the plugin README to opt into a GitHub CLI account for specific repositories. The worker starts offline.",

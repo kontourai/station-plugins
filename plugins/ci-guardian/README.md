@@ -20,6 +20,31 @@ same protocol from a local Station workspace.
 | Guardian Agent | `agents/ci-guardian/agent.json` | Wired to `agent-plugin-7b2a5e81b956605494982954` with read-only tools in `autoApprove` |
 | Skills | `skills/triage-main-failure/SKILL.md`, `skills/remediate-trunk/SKILL.md` | Flake confirmation, bounded bisect, express fix-forward vs clean `git revert` discipline |
 
+## Follow a failure
+
+Select a repository and choose **Refresh**. The **Main push** graph shows
+the current commit, jobs from its latest canonical push attempt, and the
+workflow conclusion. Select any node with a click or the keyboard. Use the
+arrows to page through jobs, scroll the map on small screens, and select
+the zoom percentage to reset it. Failures appear first. The graph shows
+how evidence contributes to a result. It does not reconstruct workflow
+dependencies or prove that every expected check ran.
+
+**Incidents** includes resolved history. Choose an incident to trace the
+failed jobs through its tracker, worker, and recovery decision. A required
+job can come from an earlier failure. A proposed fix leaves recovery
+pending until repository verification. The open count excludes resolved
+issues. The map is a snapshot refreshed with the pane.
+
+**Ask Guardian to triage** and **Open revert PR** start chats with the
+installed Guardian agent. **Open agent session** returns to the most recent
+chat launched from this pane for that incident without sending a message.
+A closed chat can reopen once Station has assigned a conversation.
+The link stays in the browser tab, scoped to the Station API, account,
+repository and episode. With tab storage disabled, it lasts only while the
+pane is mounted. No session identifier is posted to GitHub. Workers running
+elsewhere do not supply a chat link.
+
 ## MCP tools
 
 - `ci_guardian_status` (read-only, auto-approved): Lists unresolved `ci-incident/v1`
@@ -31,6 +56,11 @@ same protocol from a local Station workspace.
     Missing `.github/workflows/ci.yml`, no completed non-skipped run, or only
     unrelated checks report `"unknown"`. GitHub Actions API failures or
     offline mode with no open local episodes report `"unavailable"`.
+  - With `includeMainRun: true` and a single repository, the graph requests
+    the current main SHA, matching push run and up to 100 jobs from its
+    specific attempt. It displays up to 50 steps per job. A missing run or
+    failed job lookup cannot establish green in this mode. Partial job lists
+    carry a warning and never determine incident recovery.
   - Recovery checks cover every job in `recoveryJobNames`, including failures
     from earlier runs. When `recoveryEvidenceIncomplete` is true, request
     operator review. The pane shows the outstanding checks and this warning.

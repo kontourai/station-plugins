@@ -29953,7 +29953,7 @@ var GuardianGitHubClient = class {
     return {
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
-      "User-Agent": "station-ci-guardian/1.0.1",
+      "User-Agent": "station-ci-guardian/1.1.0",
       ...this.token ? { Authorization: `Bearer ${this.token}` } : {}
     };
   }
@@ -29986,6 +29986,40 @@ var GuardianGitHubClient = class {
       fetch: this.fetchImpl,
       now: this.now
     });
+  }
+  // Display evidence only. Never use a partial job list to close an episode.
+  async mainRun(repository) {
+    const root = `/repos/${validateRepository(repository)}`;
+    const { data: tip } = await this.getJsonWithMeta(
+      `${root}/commits/main`,
+      "main tip"
+    );
+    if (!/^[a-f0-9]{40}$/i.test(tip.sha)) return;
+    const { data } = await this.getJsonWithMeta(
+      `${root}/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${tip.sha}&per_page=1`,
+      "main CI run"
+    );
+    const run = data.workflow_runs?.[0];
+    if (!run || run.head_sha !== tip.sha || run.event !== "push" || run.head_branch !== "main" || run.path !== CANONICAL_CI_WORKFLOW_PATH || !run.id || !Number.isSafeInteger(run.id) || !run.run_attempt || !Number.isSafeInteger(run.run_attempt)) return;
+    const { data: page, headers } = await this.getJsonWithMeta(
+      `${root}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
+      "main CI jobs"
+    );
+    const jobs = page.jobs.filter((job) => job.run_id === run.id && job.run_attempt === run.run_attempt && job.head_sha === tip.sha && Number.isSafeInteger(job.id) && typeof job.name === "string");
+    return {
+      repository,
+      sha: tip.sha,
+      id: run.id,
+      attempt: run.run_attempt,
+      state: run.conclusion ?? run.status ?? "unknown",
+      incomplete: !jobs.length || jobs.length !== page.total_count || jobs.length !== page.jobs.length || parseHasNextPage(headers, page.jobs.length, 100),
+      jobs: jobs.map((job) => ({
+        id: job.id,
+        name: job.name,
+        state: job.conclusion ?? job.status ?? "unknown",
+        steps: (job.steps ?? []).slice(0, 50).map((step) => `${step.name} \xB7 ${step.conclusion ?? step.status ?? "unknown"}`)
+      }))
+    };
   }
   async listEpisodes(options) {
     const repository = validateRepository(options.repository);
@@ -30477,7 +30511,7 @@ function computeLandingTaxReport(options) {
 }
 
 // server/src/server.ts
-var VERSION2 = "1.0.1";
+var VERSION2 = "1.1.0";
 function ok(data) {
   return {
     content: [{ type: "text", text: JSON.stringify(data, null, 1) }],
@@ -30565,11 +30599,14 @@ function createGuardianServer(deps) {
         label: string4().max(100).optional().describe(
           `GitHub tracking issue label (default Plumb canonical label "${DEFAULT_GITHUB_INCIDENT_LABEL}")`
         ),
+        includeMainRun: boolean4().optional().describe(
+          "Include current main push ci.yml jobs for a single repository"
+        ),
         includeResolved: boolean4().optional().describe("Include resolved episodes in the response")
       }),
       annotations: { readOnlyHint: true, openWorldHint: true }
     },
-    async ({ repository, repositories, label, includeResolved }) => {
+    async ({ repository, repositories, label, includeResolved, includeMainRun }) => {
       const requested = [
         ...repository ? [repository] : [],
         ...repositories ?? []
@@ -30635,7 +30672,22 @@ function createGuardianServer(deps) {
             message: error3.message
           });
         }
+        let mainRun;
+        if (includeMainRun && normalizedRepos.length === 1) {
+          try {
+            mainRun = await github.mainRun(normalizedRepos[0]);
+            if (!mainRun) warnings.push("No canonical push run matched the current main commit.");
+          } catch {
+            warnings.push("Could not retrieve the current main job graph.");
+          }
+          if (mainRun?.incomplete) warnings.push("Only partial job data is available for this attempt.");
+          if (healthLevels[0] === "green" && mainRun?.state !== "success") {
+            healthLevels[0] = "unknown";
+            healthVerifiedByCiYml = false;
+          }
+        }
         const report2 = {
+          ...mainRun ? { mainRun } : {},
           source: "github",
           repositories: normalizedRepos,
           trunkHealth: combineTrunkHealth(healthLevels),
