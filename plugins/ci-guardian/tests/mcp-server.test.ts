@@ -123,6 +123,7 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
   let dataDir: string;
   let client: Client;
   let nextCommentId = 100;
+  let issueCreationAttempts = 0;
 
   const issues: MockIssue[] = [
     {
@@ -248,6 +249,11 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
       const parsed = new URL(req.url ?? '/', 'http://127.0.0.1');
       const { pathname, searchParams } = parsed;
 
+      if (req.method === 'POST' && pathname === `/repos/${REPO}/issues`) {
+        issueCreationAttempts++;
+        sendJson(res, 403, { message: 'Worker tried to replace an existing tracker' });
+        return;
+      }
       if (req.method === 'GET' && pathname === `/repos/${REPO}/issues`) {
         const state = searchParams.get('state') ?? 'open';
         const label = searchParams.get('labels');
@@ -488,6 +494,21 @@ describe('plugins/ci-guardian bundled MCP server (GitHub loopback)', () => {
     expect(claimed.lease.workerId).toBe('station-dev-box');
     expect(claimed.lease.workerKind).toBe('local-station');
     expect(claimed.lease).not.toHaveProperty('leaseToken');
+
+    const beforeClosure = commentsByIssue.get(77)?.length;
+    issues[0].state = 'closed';
+    const blocked = await callToolJson<{ acquired: boolean; message: string }>(
+      client, 'ci_guardian_claim', {
+        repository: REPO,
+        episodeKey: incident.episodeKey,
+        workerId: 'second-worker',
+      },
+    );
+    expect(blocked.acquired).toBe(false);
+    expect(issueCreationAttempts).toBe(0);
+    expect(blocked.message).toMatch(/reopen/i);
+    expect(commentsByIssue.get(77)?.length).toBe(beforeClosure);
+    issues[0].state = 'open';
 
     const conflict = await callToolJson<{
       refused: boolean;

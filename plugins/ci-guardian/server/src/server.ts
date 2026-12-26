@@ -372,7 +372,10 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
 
       try {
         const { store, source } = resolveStore(repository, label);
-        if (source === 'github' && !(await store.status(episodeKey, deps.now())).issueNumber) {
+        const expectedIssueNumber = source === 'github'
+          ? (await store.status(episodeKey, deps.now())).issueNumber
+          : undefined;
+        if (source === 'github' && !expectedIssueNumber) {
           throw new Error('A trusted GitHub tracking issue is required before claiming.');
         }
         if ([resolvedWorkerId, resolvedWorkerKind].some(value => value.includes('<!-- plumb:'))) {
@@ -380,6 +383,7 @@ export function createGuardianServer(deps: GuardianServerDeps): McpServer {
         }
         const claim = await store.claim({
           episodeKey,
+          expectedIssueNumber,
           workerId: resolvedWorkerId,
           workerKind: resolvedWorkerKind,
           ttlSeconds: resolvedTtl,

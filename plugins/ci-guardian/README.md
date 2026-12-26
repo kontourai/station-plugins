@@ -41,6 +41,8 @@ same protocol from a local Station workspace.
     `runsTruncated`, `healthVerifiedByCiYml`, `warnings`).
 - `ci_guardian_claim` (operator-approved): Claims a TTL-bounded lease on an open
   episode for this local Station worker (`workerKind: "local-station"`).
+  Claims bind to an existing tracker. Reopen a manually closed, unverified
+  issue before retrying so the original lease and failure history survive.
   Expected refusals (`already-claimed`, `conflict`, `already-resolved`) return
   structured refusal data rather than `isError`.
 - `ci_guardian_release` (operator-approved): Releases a claimed lease and
