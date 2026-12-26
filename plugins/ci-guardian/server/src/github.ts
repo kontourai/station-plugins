@@ -186,7 +186,7 @@ export class GuardianGitHubClient {
     return {
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'station-ci-guardian/1.1.0',
+      'User-Agent': 'station-ci-guardian/1.2.0',
       ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
     };
   }

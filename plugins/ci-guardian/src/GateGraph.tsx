@@ -1,7 +1,10 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { EpisodeStatusView, MainRun } from './types.js';
 
+import { Icon } from './Icon.js';
+
 interface Gate {
+  log?: string;
   id: string;
   name: string;
   state: string;
@@ -17,12 +20,16 @@ function tone(state: string) {
     case 'startup_failure':
       return 'negative';
     case 'success':
+    case 'resolved':
     case 'verified':
       return 'positive';
     case 'in_progress':
     case 'claimed':
+    case 'push':
     case 'linked':
       return 'active';
+    case 'open':
+    case 'pending':
     case 'required':
     case 'unclaimed':
     case 'incomplete':
@@ -63,7 +70,7 @@ export function MainGraph({ run }: { run: MainRun }) {
           {
             id: 'source',
             name: 'main',
-            state: run.sha.slice(0, 7),
+            state: 'push',
             details: [run.sha],
           },
         ],
@@ -71,7 +78,7 @@ export function MainGraph({ run }: { run: MainRun }) {
         [
           {
             id: 'run',
-            name: 'ci.yml',
+            name: 'Workflow',
             state: run.state,
             details: [
               `Run #${run.id} · attempt ${run.attempt}`,
@@ -83,7 +90,8 @@ export function MainGraph({ run }: { run: MainRun }) {
       ]}
     >
       <span className="cig__muted">
-        {run.jobs.length} jobs · {skipped} skipped
+        {run.jobs.length} {run.jobs.length === 1 ? 'check' : 'checks'}
+        {skipped ? ' · ' + skipped + ' skipped' : ''}
         {run.incomplete ? ' · partial' : ''}
       </span>
     </GateGraph>
@@ -104,7 +112,8 @@ export function IncidentGraph({
     id: 'job-' + job.id,
     name: job.name,
     state: job.conclusion,
-    details: [...job.failedSteps, ...(job.logTail ? [job.logTail] : [])],
+    details: job.failedSteps,
+    log: job.logTail,
     url: `https://github.com/${episode.repository}/actions/runs/${incident?.runId}/job/${job.id}`,
   }));
   for (const name of new Set(incident?.recoveryJobNames)) {
@@ -139,7 +148,7 @@ export function IncidentGraph({
           {
             id: 'source',
             name: incident?.branch ?? 'Source',
-            state: incident?.headSha.slice(0, 7) ?? 'unknown',
+            state: 'push',
             details: incident
               ? [
                   `Run #${incident.runId} · ${incident.headSha}`,
@@ -155,7 +164,7 @@ export function IncidentGraph({
             name: episode.issueNumber
               ? 'Issue #' + episode.issueNumber
               : 'Tracker',
-            state: episode.state,
+            state: verified ? 'resolved' : 'open',
             details: [
               episode.episodeKey,
               ...(lease
@@ -201,201 +210,216 @@ export function IncidentGraph({
   );
 }
 
-// Columns show evidence flowing into a verdict, not an inferred Actions "needs" DAG.
+function stateLabel(state: string) {
+  const labels: Record<string, string> = {
+    success: 'Passed',
+    failure: 'Failed',
+    push: 'Commit',
+    in_progress: 'Running',
+    required: 'Required',
+    'no session': 'No chat',
+    linked: 'Chat linked',
+    pending: 'Waiting',
+  };
+  return (
+    labels[state] ??
+    state[0]?.toUpperCase() + state.slice(1).replaceAll('_', ' ')
+  );
+}
+
+function symbol(gate: Gate) {
+  switch (gate.id) {
+    case 'source':
+      return 'branch';
+    case 'tracker':
+      return 'issue';
+    case 'agent':
+      return 'chat';
+    case 'recovery':
+      return gate.state === 'verified' ? 'shield' : 'clock';
+  }
+  switch (tone(gate.state)) {
+    case 'negative':
+      return 'cross';
+    case 'positive':
+      return 'check';
+    case 'caution':
+      return 'warn';
+    default:
+      return gate.state === 'skipped' ? 'skip' : 'clock';
+  }
+}
+
+// Only connect the evidence stages. The GitHub response doesn't supply job dependencies.
 function GateGraph({
   title,
-  columns: allColumns,
+  columns: all,
   children,
 }: {
   title: string;
   columns: Gate[][];
   children?: ReactNode;
 }) {
-  const arrow = useId();
   const [page, setPage] = useState(0);
-  const jobs = allColumns[1];
-  const pages = Math.ceil(jobs.length / 4);
-  const start = Math.min(page, pages - 1) * 4;
-  const columns = [
-    allColumns[0],
-    jobs.slice(start, start + 4),
-    ...allColumns.slice(2),
-  ];
   const [picked, pick] = useState('');
   const [scale, setScale] = useState(1);
-  const selected =
-    columns.flat().find((g) => g.id === picked) ??
-    columns[1].find((g) => tone(g.state) === 'negative') ??
-    columns[1][0];
-  const width = columns.length > 3 ? 112 : 154,
-    height = 68,
-    dx = width + 28,
-    dy = height + 12;
-  const rows = Math.max(...columns.map((c) => c.length));
-  const w = columns.length * dx - 28 + 24,
-    h = rows * dy + 12;
-  const x = (i: number) => 12 + i * dx;
-  const y = (i: number, j: number) =>
-    12 + ((rows - columns[i].length) / 2 + j) * dy;
+  const jobs = all[1];
+  const start = Math.min(page, Math.ceil(jobs.length / 4) - 1) * 4;
+  const columns = [all[0], jobs.slice(start, start + 4), ...all.slice(2)];
+  const selected = columns.flat().find((g) => g.id === picked);
+  const rows = columns[1].length;
+  const height = Math.max(rows * 78, 176);
+  const x = (i: number) => ((i + 0.5) * 100) / columns.length;
+  const y = (i: number, j: number) => ((j + 0.5) * height) / columns[i].length;
+  function turnPage(delta: number) {
+    pick('');
+    setPage(start / 4 + delta);
+  }
   return (
     <section className="cig-flow" aria-label={title}>
       <header className="cig__row">
-        <h3>{title}</h3>
-        <div className="cig__row">
-          {children}
-          {pages > 1 && (
-            <div className="cig-flow__zoom">
-              <button
-                type="button"
-                aria-label="Previous jobs"
-                disabled={start === 0}
-                onClick={() => setPage(start / 4 - 1)}
-              >
-                ‹
-              </button>
-              <span>
-                {' '}
-                Jobs {start + 1}–{start + columns[1].length} of {
-                  jobs.length
-                }{' '}
-              </span>
-              <button
-                type="button"
-                aria-label="Next jobs"
-                disabled={start + 4 >= jobs.length}
-                onClick={() => setPage(start / 4 + 1)}
-              >
-                ›
-              </button>
-            </div>
-          )}
+        <div className="cig__row">{children}</div>
+        {jobs.length > 4 && (
           <div className="cig-flow__zoom">
             <button
-              type="button"
-              aria-label="Zoom out"
-              disabled={scale <= 0.75}
-              onClick={() => setScale(scale - 0.25)}
+              aria-label="Previous jobs"
+              disabled={!start}
+              onClick={() => turnPage(-1)}
             >
-              −
+              <Icon name="left" />
             </button>
+            <span>
+              {start + 1}–{start + rows} of {jobs.length}
+            </span>
             <button
-              type="button"
-              aria-label="Reset zoom"
-              onClick={() => setScale(1)}
+              aria-label="Next jobs"
+              disabled={start + rows >= jobs.length}
+              onClick={() => turnPage(1)}
             >
-              {scale * 100}%
-            </button>
-            <button
-              type="button"
-              aria-label="Zoom in"
-              disabled={scale >= 1.5}
-              onClick={() => setScale(scale + 0.25)}
-            >
-              +
+              <Icon name="right" />
             </button>
           </div>
+        )}
+        <div className="cig-flow__zoom">
+          <button
+            aria-label="Zoom out"
+            disabled={scale <= 0.75}
+            onClick={() => setScale(scale - 0.25)}
+          >
+            −
+          </button>
+          <button aria-label="Reset zoom" onClick={() => setScale(1)}>
+            {scale * 100}%
+          </button>
+          <button
+            aria-label="Zoom in"
+            disabled={scale >= 1.5}
+            onClick={() => setScale(scale + 0.25)}
+          >
+            +
+          </button>
         </div>
       </header>
-      <div
-        className="cig-flow__viewport"
-        tabIndex={0}
-        role="group"
-        aria-label="Gate map"
-      >
-        <div style={{ width: w * scale, height: h * scale, margin: 'auto' }}>
-          <div
-            style={{
-              position: 'relative',
-              width: w,
-              height: h,
-              transform: `scale(${scale})`,
-              transformOrigin: 'top left',
-            }}
+      <div className="cig-flow__viewport" role="group" aria-label="Gate map">
+        <div
+          className="cig-flow__map"
+          style={{
+            height,
+            zoom: scale,
+            minWidth: scale > 1 ? '100cqi' : undefined,
+          }}
+        >
+          <svg
+            className="cig-flow__wires"
+            viewBox={'0 0 100 ' + height}
+            preserveAspectRatio="none"
+            aria-hidden="true"
           >
-            <svg width={w} height={h} aria-hidden="true">
-              <defs>
-                <marker
-                  id={arrow}
-                  markerWidth="5"
-                  markerHeight="6"
-                  refX="4"
-                  refY="3"
-                  orient="auto"
-                >
-                  <path d="M0 0L5 3L0 6Z" fill="currentColor" />
-                </marker>
-              </defs>
-              {columns.slice(1).map((next, i) =>
-                columns[i].map((from, j) =>
-                  next.map((to, k) => {
-                    const a = x(i) + width,
-                      b = x(i + 1) - 3;
-                    const start = y(i, j) + height / 2,
-                      end = y(i + 1, k) + height / 2;
-                    return (
+            {columns.slice(1).map((next, i) =>
+              columns[i].map((from, j) =>
+                next.map((to, k) => {
+                  const edge = 46 / columns.length;
+                  const a = x(i) + (i === 1 ? edge : 0);
+                  const b = x(i + 1) - (i === 0 ? edge : 0);
+                  const mid = (a + b) / 2;
+                  const line = `M${a} ${y(i, j)} C${mid} ${y(i, j)},${mid} ${y(i + 1, k)},${b} ${y(i + 1, k)}`;
+                  return (
+                    <g
+                      key={from.id + ':' + to.id}
+                      data-tone={tone(i === 1 ? from.state : to.state)}
+                      opacity={
+                        !selected || selected === from || selected === to
+                          ? 1
+                          : 0.32
+                      }
+                    >
+                      <path d={line} vectorEffect="non-scaling-stroke" />
                       <path
-                        key={from.id + ':' + to.id}
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.6"
-                        opacity={
-                          from === selected || to === selected ? 1 : 0.48
-                        }
-                        d={`M${a} ${start} C${a + 20} ${start},${b - 20} ${end},${b} ${end}`}
-                        markerEnd={`url(#${arrow})`}
+                        className="cig-flow__signal"
+                        d={line}
+                        vectorEffect="non-scaling-stroke"
                       />
-                    );
-                  }),
-                ),
-              )}
-            </svg>
-            {columns.map((column, i) =>
-              column.map((gate, j) => (
+                    </g>
+                  );
+                }),
+              ),
+            )}
+          </svg>
+          {columns.map((column, i) => (
+            <div key={i} className="cig-flow__stage">
+              {column.map((gate) => (
                 <button
                   key={gate.id}
                   type="button"
-                  className="cig-flow__gate"
-                  style={{ left: x(i), top: y(i, j), width, height }}
-                  aria-pressed={gate === selected}
-                  title={gate.name}
-                  onClick={() => pick(gate.id)}
+                  className={
+                    'cig-flow__gate' + (i === 1 ? ' cig-flow__job' : '')
+                  }
+                  data-tone={tone(gate.state)}
+                  aria-pressed={selected === gate}
+                  title={gate.name + ' · ' + stateLabel(gate.state)}
+                  onClick={() => pick(selected === gate ? '' : gate.id)}
                 >
-                  <strong>{gate.name}</strong>
-                  <span
-                    style={{
-                      color: `var(--k-${tone(gate.state)}, var(--k-text-muted))`,
-                    }}
-                  >
-                    ● {gate.state.replaceAll('_', ' ')}
+                  <span className="cig-flow__icon">
+                    <Icon name={symbol(gate)} size={i === 1 ? 16 : 22} />
+                  </span>
+                  <span className="cig-flow__label">
+                    <strong>{gate.name}</strong>
+                    <span>{stateLabel(gate.state)}</span>
                   </span>
                 </button>
-              )),
-            )}
-          </div>
+              ))}
+            </div>
+          ))}
         </div>
       </div>
-      <div className="cig-flow__detail" aria-live="polite">
-        <div className="cig__row">
-          <strong>
-            {selected.name} · {selected.state.replaceAll('_', ' ')}
-          </strong>
-          {selected.url && (
-            <a
-              className="cig__link"
-              href={selected.url}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              View on GitHub ↗
-            </a>
+      {selected && (
+        <div key={selected.id} className="cig-flow__detail" aria-live="polite">
+          <div className="cig__row">
+            <strong>
+              {selected.name} · {stateLabel(selected.state)}
+            </strong>
+            {selected.url && (
+              <a href={selected.url} target="_blank" rel="noopener noreferrer">
+                View on GitHub ↗
+              </a>
+            )}
+            <button aria-label="Close details" onClick={() => pick('')}>
+              <Icon name="cross" />
+            </button>
+          </div>
+          {selected.details.length ? (
+            selected.details.map((line, i) => <p key={i}>{line}</p>)
+          ) : (
+            <p>No steps recorded.</p>
+          )}
+          {selected.log && (
+            <details>
+              <summary>View failure log</summary>
+              <pre>{selected.log}</pre>
+            </details>
           )}
         </div>
-        {selected.details.length ? (
-          selected.details.map((line, i) => <p key={i}>{line}</p>)
-        ) : (
-          <p>No steps recorded.</p>
-        )}
-      </div>
+      )}
     </section>
   );
 }

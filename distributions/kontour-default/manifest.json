@@ -161,8 +161,8 @@
       "id": "ci-guardian",
       "displayName": "CI Guardian",
       "description": "Watch main-branch CI, coordinate repair work with a time-limited lease and measure PR commit churn.",
-      "version": "1.1.0",
-      "source": "https://github.com/kontourai/station-plugins.git#ci-guardian-v1.1.0",
+      "version": "1.2.0",
+      "source": "https://github.com/kontourai/station-plugins.git#ci-guardian-v1.2.0",
       "showcase": {
         "alt": "A red failing build card is claimed, repaired and turns into a green check on a trunk health board.",
         "steps": [
