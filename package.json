@@ -1,0 +1,38 @@
+{
+  "name": "@kontourai/station-ci-guardian",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Monitor main-branch CI health, claim ci-incident/v1 worker leases and measure PR commit churn in Station.",
+  "main": "./src/index.tsx",
+  "files": [
+    "README.md",
+    "agents",
+    "mcp.json",
+    "plugin.json",
+    "server/THIRD_PARTY_NOTICES.md",
+    "server/ci-guardian-mcp.mjs",
+    "skills",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsx build.ts",
+    "bundle:server": "node scripts/bundle-server.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@kontourai/station-sdk": ">=0.8.0",
+    "@kontourai/station-shared": ">=0.8.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "keywords": [
+    "station",
+    "plugin",
+    "ci",
+    "guardian",
+    "plumb"
+  ],
+  "license": "Apache-2.0"
+}
