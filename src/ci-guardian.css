@@ -1,0 +1,613 @@
+.cig {
+  container: guardian / inline-size;
+  min-height: 100%;
+  color: var(--k-text);
+  background: var(--k-bg);
+  font: 14px/1.45 var(--k-font-ui, system-ui);
+  --quiet: var(--k-text-muted);
+  --line: var(--k-line);
+  --accent: var(--k-active, #11786b);
+}
+.cig *,
+.cig {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.cig :is(h1, h2, p, pre) {
+  margin: 0;
+}
+.cig :is(h1, h2, strong) {
+  font-weight: 600;
+  line-height: 1.28;
+  letter-spacing: -0.015em;
+}
+.cig :is(h1, h2) {
+  font-size: 16px;
+}
+.cig :is(input, select, button) {
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.cig button,
+.cig summary {
+  cursor: pointer;
+}
+.cig button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+}
+.cig button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.cig :is(button, input, summary, a, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.cig svg {
+  flex: none;
+}
+.cig__body {
+  max-width: 1100px;
+  margin: auto;
+  padding: 24px;
+  display: grid;
+  gap: 20px;
+  overflow-wrap: anywhere;
+}
+.cig__row,
+.cig__toolbar,
+.cig h1,
+.cig__history label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cig__row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.cig h1 svg,
+.cig a,
+.cig__more {
+  color: var(--accent);
+}
+.cig__toolbar,
+.cig__history label {
+  background: var(--k-panel);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 0 8px 0 12px;
+  color: var(--quiet);
+  font-size: 13px;
+}
+.cig__toolbar {
+  width: min(65%, 420px);
+}
+.cig input {
+  flex: 1;
+  height: 36px;
+  color: var(--k-text);
+  width: 100%;
+}
+.cig__toolbar button {
+  width: 32px;
+  flex: none;
+}
+.cig__toolbar button:hover,
+.cig__history button:hover,
+.cig__metrics button:hover,
+.cig .cig__btn:hover {
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.cig__hero,
+.cig__history,
+.cig__metrics,
+.cig__error {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--k-panel);
+  overflow: hidden;
+  box-shadow: 0 2px 5px #0d252606;
+}
+.cig__error {
+  padding: 20px;
+}
+.cig [data-tone='positive'] {
+  --ink: #63e5bb;
+}
+.cig [data-tone='negative'] {
+  --ink: #ff9189;
+}
+.cig [data-tone='active'] {
+  --ink: #90c6ff;
+}
+.cig [data-tone='caution'] {
+  --ink: #ffd083;
+}
+.cig [data-tone='neutral'] {
+  --ink: #b1bfcf;
+}
+.cig .cig__hero {
+  background:
+    radial-gradient(
+      ellipse at 5% 0%,
+      color-mix(in srgb, var(--ink) 12%, transparent),
+      transparent 65%
+    ),
+    #10202b;
+  color: #f5fafc;
+  --quiet: #b5c7d1;
+  --line: #ffffff21;
+  --accent: #79ead0;
+  border: none;
+  box-shadow: 0 6px 14px #13263314;
+}
+.cig__hero a,
+.cig__hero button:focus-visible {
+  color: var(--accent);
+}
+.cig__intro {
+  padding: 26px;
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+.cig__intro > div {
+  flex: 1;
+}
+.cig .cig__intro h2 {
+  font-size: clamp(20px, 3.3cqi, 28px);
+  letter-spacing: -0.035em;
+  line-height: 1.16;
+}
+.cig__intro p,
+.cig__info p,
+.cig__notice,
+.cig-flow__detail p,
+.cig__muted {
+  font-size: 13px;
+  color: var(--quiet);
+  margin-top: 5px;
+}
+.cig__intro small {
+  color: var(--quiet);
+  align-self: flex-start;
+}
+.cig__mark,
+.cig-flow__icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 11%, #10202b);
+  border: 1px solid color-mix(in srgb, var(--ink) 44%, #10202b);
+}
+.cig__mark {
+  width: 50px;
+  height: 50px;
+  box-shadow: 0 0 0 5px #ffffff08;
+}
+.cig .cig__notice {
+  padding: 0 24px 15px;
+  color: #ffda98;
+}
+.cig-flow {
+  border-top: 1px solid var(--line);
+  background:
+    radial-gradient(#c6e8ff14 0.9px, transparent 1px) 0 0 / 17px 17px,
+    #081722a3;
+}
+.cig-flow header {
+  padding: 12px 20px 0;
+  font-size: 13px;
+}
+.cig-flow header .cig__muted {
+  margin: 0;
+  color: #e4eef6;
+  font-weight: 500;
+}
+.cig-flow__zoom {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.cig-flow__zoom button,
+.cig-flow__detail button {
+  padding: 0 5px;
+  border-radius: 6px;
+  min-width: 29px;
+}
+.cig-flow__zoom button:not(:nth-child(2)) {
+  font-size: 18px;
+}
+.cig-flow__zoom button:enabled:hover,
+.cig-flow__detail button:hover,
+.cig__back:hover {
+  background: #ffffff14;
+}
+.cig .cig__back {
+  color: var(--accent);
+  padding: 0 7px;
+  border-radius: 6px;
+}
+.cig-flow__viewport {
+  overflow: auto;
+  padding: 10px 10px 26px;
+}
+.cig-flow__map {
+  display: flex;
+  position: relative;
+}
+.cig-flow__wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--ink);
+}
+.cig-flow__wires g path {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  opacity: 0.45;
+}
+.cig-flow__wires g .cig-flow__signal {
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 4 90;
+  opacity: 0.95;
+  animation: cig-travel 5s linear infinite;
+}
+@keyframes cig-travel {
+  to {
+    stroke-dashoffset: -94;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cig-flow__wires g .cig-flow__signal {
+    display: none;
+  }
+}
+.cig-flow__stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  justify-content: space-around;
+  align-items: center;
+}
+.cig-flow__gate {
+  position: relative;
+  width: 94%;
+  height: 50px;
+  border-radius: 10px;
+}
+.cig-flow__icon {
+  width: 48px;
+  height: 48px;
+  box-shadow:
+    0 0 0 5px #11222f,
+    0 0 24px color-mix(in srgb, var(--ink) 13%, transparent);
+}
+.cig-flow__label {
+  position: absolute;
+  top: calc(100% + 10px);
+  width: 100%;
+  display: grid;
+  gap: 3px;
+  font-size: 13px;
+  text-align: center;
+}
+.cig-flow__label span {
+  color: var(--ink);
+  font-size: 12px;
+}
+.cig-flow__label strong {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.cig button.cig-flow__job {
+  width: 96%;
+  max-width: 100%;
+  border: 1px solid color-mix(in srgb, var(--ink) 32%, #142632);
+  background: #182e3a;
+  height: 66px;
+  padding: 6px 10px;
+  justify-content: flex-start;
+  gap: 10px;
+  box-shadow: 0 3px 10px #07141e33;
+}
+.cig-flow__job .cig-flow__label {
+  position: static;
+  width: auto;
+  text-align: left;
+  gap: 1px;
+}
+.cig-flow__job .cig-flow__icon {
+  width: 26px;
+  height: 26px;
+  box-shadow: none;
+}
+.cig-flow__gate:is(:hover, [aria-pressed='true']) .cig-flow__icon {
+  background: var(--ink);
+  color: #0f202c;
+}
+.cig .cig-flow__job:is(:hover, [aria-pressed='true']) {
+  border-color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 13%, #152535);
+}
+.cig-flow__detail,
+.cig__info {
+  border-top: 1px solid var(--line);
+  padding: 17px 24px;
+}
+.cig-flow__detail {
+  background: #0b1721;
+  font-size: 13px;
+}
+.cig-flow__detail strong {
+  flex: 1;
+}
+.cig summary {
+  color: var(--quiet);
+  margin-top: 14px;
+  font-size: 13px;
+}
+.cig summary:hover {
+  color: #fff;
+}
+.cig pre {
+  margin-top: 10px;
+  padding: 14px;
+  border-radius: 9px;
+  background: #050e17;
+  white-space: pre-wrap;
+  max-height: 270px;
+  overflow: auto;
+  font-size: 12px;
+}
+.cig .cig__btn,
+.cig select {
+  border: 1px solid var(--line);
+  padding: 8px 13px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.cig select {
+  background: #162a36;
+}
+.cig .cig__primary,
+.cig .cig__primary:focus-visible {
+  background: #80e9ce;
+  color: #0b302b;
+}
+.cig .cig__primary:hover {
+  background: #a0f7e0;
+}
+.cig .cig__danger {
+  color: #ffaba7;
+}
+.cig__stack {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  font-size: 13px;
+  justify-items: start;
+}
+.cig__info > .cig__row > div {
+  flex: 1 1 225px;
+}
+.cig__history > .cig__row {
+  padding: 16px 20px;
+}
+.cig__history h2 span {
+  color: var(--quiet);
+  margin-left: 5px;
+  font-weight: 400;
+  font-size: 14px;
+}
+.cig__history label {
+  width: 190px;
+}
+.cig__history input {
+  height: 31px;
+}
+.cig .cig__episode-btn,
+.cig .cig__metrics > button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 14px 20px;
+  gap: 12px;
+  font-size: 13px;
+}
+.cig .cig__episode-btn {
+  border-top: 1px solid var(--line);
+  color: var(--quiet);
+}
+.cig__episode-btn strong {
+  flex: 1;
+  text-align: left;
+  color: var(--k-text);
+}
+.cig__episode-btn[data-tone='positive'] svg:first-child {
+  color: var(--k-positive, #17886a);
+}
+.cig__episode-btn[data-tone='negative'] svg:first-child {
+  color: var(--k-negative, #cf4345);
+}
+.cig__episode-btn[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--k-text) 5%, transparent);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.cig .cig__more {
+  width: 100%;
+  min-height: 44px;
+  font-size: 13px;
+  border-top: 1px solid var(--line);
+}
+.cig__metrics > button svg:last-child {
+  margin-left: auto;
+}
+.cig__metrics > button[aria-expanded='true'] svg:last-child {
+  transform: rotate(90deg);
+}
+.cig__panel,
+.cig__metrics > p,
+.cig__history > p {
+  padding: 15px 20px;
+  font-size: 13px;
+}
+.cig .cig__metrics .cig__notice {
+  color: var(--quiet);
+  padding: 8px 0;
+}
+.cig__table-wrap {
+  overflow: auto;
+}
+.cig__table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+  margin-top: 12px;
+}
+.cig__table :is(th, td) {
+  padding: 9px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: normal;
+}
+.cig__table th {
+  font-size: 12px;
+  color: var(--quiet);
+}
+.cig__table td:first-child {
+  min-width: 170px;
+}
+@container guardian (max-width:780px) {
+  .cig__body {
+    padding: 16px;
+    gap: 14px;
+  }
+  .cig .cig-flow__job {
+    padding: 5px 7px;
+    gap: 6px;
+  }
+  .cig-flow__label {
+    font-size: 12px;
+  }
+}
+@container guardian (max-width:645px) {
+  .cig__body {
+    padding: 10px;
+  }
+  .cig__toolbar {
+    width: 100%;
+  }
+  .cig__intro {
+    padding: 18px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .cig__intro small {
+    width: 100%;
+    padding-left: 48px;
+  }
+  .cig__mark {
+    width: 38px;
+    height: 38px;
+  }
+  .cig__intro p {
+    font-size: 12px;
+  }
+  .cig-flow header {
+    padding: 10px 14px 0;
+    gap: 3px;
+  }
+  .cig-flow__viewport {
+    padding: 10px 15px 16px;
+  }
+  .cig-flow__map {
+    height: auto !important;
+    zoom: 1 !important;
+    min-width: 0 !important;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .cig-flow__wires,
+  .cig-flow__zoom:last-child {
+    display: none;
+  }
+  .cig-flow__map:before {
+    content: '';
+    position: absolute;
+    left: 18px;
+    top: 20px;
+    bottom: 20px;
+    border-left: 2px solid #476370;
+  }
+  .cig-flow__stage {
+    gap: 7px;
+  }
+  .cig button.cig-flow__gate {
+    width: 100%;
+    max-width: none;
+    justify-content: flex-start;
+    gap: 12px;
+    height: auto;
+    min-height: 38px;
+    padding: 0;
+  }
+  .cig-flow__gate .cig-flow__label {
+    position: static;
+    display: flex;
+    align-items: center;
+    text-align: left;
+    flex: 1;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 13px;
+    padding-right: 7px;
+  }
+  .cig-flow__gate .cig-flow__label span {
+    flex: none;
+  }
+  .cig-flow__stage .cig-flow__job {
+    width: calc(100% - 5px);
+    margin-left: 5px;
+    padding: 9px 6px 9px 0;
+  }
+  .cig-flow__gate:not(.cig-flow__job) .cig-flow__icon {
+    width: 37px;
+    height: 37px;
+    box-shadow: none;
+  }
+  .cig-flow__detail,
+  .cig__info,
+  .cig__history > .cig__row,
+  .cig .cig__episode-btn {
+    padding: 14px;
+  }
+  .cig__history label {
+    width: 142px;
+  }
+  .cig .cig__episode-btn {
+    gap: 7px;
+  }
+  .cig__info .cig__primary {
+    width: 100%;
+  }
+}
